@@ -259,17 +259,18 @@ test("open and check at once on one app never start two copies, and each result 
 
 test("check: an app that exited fails even if something else then answers on its port", async (t) => {
   const port = await freePort();
-  // The start command leaves a detached server on the port, then exits with an error.
-  const server =
-    "const c=require('child_process').spawn(process.execPath,['-e'," +
-    "\"require('http').createServer().listen(Number(process.env.PORT),'127.0.0.1')\"]," +
-    "{detached:true,stdio:'ignore',cwd:require('os').tmpdir()});c.unref();" +
-    // The server runs outside the app folder: on Windows a process's working folder can't be deleted.
-    "require('fs').writeFileSync('pid.txt',String(c.pid));" +
-    "setTimeout(()=>{console.error('launcher gone');process.exit(1)},400)";
-  const dir = makeApp(t, { server, studio: { start: `${nodeCmd} server.js`, port } });
-  const r = await makeRunner(t).check(dir);
-  try { process.kill(Number(fs.readFileSync(path.join(dir, "pid.txt"), "utf8")), "SIGKILL"); } catch {}
+  const dir = makeApp(t, { studio: { start: "node server.js", port } });
+  // A stand-in for starting the app: another program opens the port, then the app exits with an error,
+  // so the port answers at the moment the exit is seen.
+  const other = net.createServer();
+  t.after(() => new Promise((res) => other.close(() => res())));
+  const run = () =>
+    new Promise((resolve) => {
+      setTimeout(() => {
+        other.listen(port, "127.0.0.1", () => resolve({ code: 1, stdout: "", stderr: "launcher gone\n", killed: false }));
+      }, 100);
+    });
+  const r = await makeRunner(t, { run }).check(dir);
   assert.equal(r.ok, false);
   assert.equal(r.error, "The app stopped right away: launcher gone");
 });

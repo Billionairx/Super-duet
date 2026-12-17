@@ -66,3 +66,8 @@ test("POSIX: a file without execute permission is not a match", { skip: WINDOWS 
   fs.chmodSync(file, 0o644);
   assert.equal(findExecutable("my-tool", { env: envWith([dir]) }), "my-tool");
 });
+
+test("a PATH folder wrapped in double quotes is still searched", (t) => {
+  const { dir, file } = binDir(t, "my-tool");
+  assert.equal(findExecutable("my-tool", { env: envWith([`"${dir}"`]) }), file);
+});

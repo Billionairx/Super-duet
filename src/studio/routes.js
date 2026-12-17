@@ -8,6 +8,7 @@ import * as git from "./git.js";
 import { createRunner } from "./runner.js";
 import { createAppRunner } from "./appRunner.js";
 import { checkSetup } from "./setup.js";
+import { runProcess } from "./spawn.js";
 import { findExecutable } from "./which.js";
 import { createClaudeEngine } from "./engines/claude.js";
 import { createCodexEngine } from "./engines/codex.js";
@@ -27,21 +28,45 @@ const NOT_ALLOWED = {
   anotherRound: "Another round is only possible when the last review left open issues.",
 };
 
-// { store, runner, appRunner, checkSetup }. checkSetup() takes no arguments here.
-export function createStudio(config) {
+const NOT_FOUND_RESULT = { code: null, stdout: "", stderr: "", killed: false };
+
+// { store, runner, appRunner, checkSetup }, plus `closing`, which index.js sets on shutdown.
+// checkSetup() takes no arguments here. `find` and `run` are for tests.
+export function createStudio(config, { find = findExecutable, run = runProcess } = {}) {
   const store = createStore(config.studioDir);
   const appRunner = createAppRunner();
-  let engines;
-  let bins = { claudeBin: config.claudeBin, codexBin: config.codexBin };
-  if (config.mock) {
-    engines = createFakeEngines({ delayMs: config.mockDelayMs });
-  } else {
-    // Absolute paths, found once, so a file in a project folder can't stand in for a CLI.
-    bins = { claudeBin: findExecutable(config.claudeBin), codexBin: findExecutable(config.codexBin) };
-    engines = { claude: createClaudeEngine({ bin: bins.claudeBin }), codex: createCodexEngine({ bin: bins.codexBin }) };
+
+  // Every CLI spawn: an absolute path only, found again each time (the owner may install a
+  // CLI while Studio is open), so a file in a project folder can never stand in for a CLI.
+  // NoDefaultCurrentDirectoryInExePath stops Windows (and an npm .cmd shim's bare `node`)
+  // looking in the current folder first; it means nothing elsewhere and is set everywhere.
+  const runCli = (opts) =>
+    path.isAbsolute(opts.cmd)
+      ? run({ ...opts, env: { ...opts.env, NoDefaultCurrentDirectoryInExePath: "1" } })
+      : Promise.resolve(NOT_FOUND_RESULT);
+  const bins = () => ({ claudeBin: find(config.claudeBin), codexBin: find(config.codexBin) });
+
+  // An engine that finds its CLI for every run, and refuses without spawning when it's missing.
+  function resolving(name, bin, make) {
+    return {
+      run(opts) {
+        const found = find(bin);
+        if (!path.isAbsolute(found)) {
+          return Promise.resolve({ ok: false, kind: "error", message: `${name} isn't installed or can't be found.` });
+        }
+        return make({ bin: found, run: runCli }).run(opts);
+      },
+    };
   }
+
+  const engines = config.mock
+    ? createFakeEngines({ delayMs: config.mockDelayMs })
+    : {
+        claude: resolving("Claude Code", config.claudeBin, createClaudeEngine),
+        codex: resolving("Codex", config.codexBin, createCodexEngine),
+      };
   const runner = createRunner({ store, git, engines, appRunner, maxReviews: config.studioMaxReviews });
-  return { store, runner, appRunner, checkSetup: () => checkSetup(bins) };
+  return { store, runner, appRunner, checkSetup: () => checkSetup({ ...bins(), run: runCli }), closing: false };
 }
 
 // "Claude Code is not installed, and Codex is not signed in", or "" when both are ready.
@@ -127,9 +152,35 @@ function resolveAppFile(appDir, relPath) {
 // Express 4 doesn't catch a rejected async handler; this passes the error on instead of crashing.
 const safe = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
+// True when an Origin header names the host the request was sent to (already checked to be this computer).
+function sameOrigin(origin, host) {
+  try {
+    const o = new URL(origin);
+    return o.protocol === "http:" && o.host === new URL(`http://${host}`).host;
+  } catch {
+    return false;
+  }
+}
+
 export function studioRoutes({ config, studio }) {
   const { store, runner, appRunner } = studio;
   const router = express.Router();
+
+  // Actions come only from Studio's own page. A browser marks other websites' requests with
+  // Sec-Fetch-Site or Origin; and requiring JSON rules out the "simple" form and text posts
+  // a page elsewhere could send without asking first.
+  router.use((req, res, next) => {
+    if (req.method !== "POST") return next();
+    const site = req.get("sec-fetch-site");
+    const origin = req.get("origin");
+    if ((site && site !== "same-origin" && site !== "none") || (origin !== undefined && !sameOrigin(origin, req.get("host")))) {
+      return res.status(403).json({ error: "Studio only accepts actions from its own page." });
+    }
+    if (!req.is("application/json")) return res.status(415).json({ error: "Studio expects a JSON request." });
+    // Set by index.js on shutdown, so no new run starts while Studio is closing.
+    if (studio.closing) return res.status(503).json({ error: "Studio is shutting down." });
+    next();
+  });
 
   // Checked before any other store call, so an invalid id never reaches the disk.
   router.param("id", (req, res, next, id) => {
@@ -269,12 +320,22 @@ export function studioRoutes({ config, studio }) {
     archive.finalize().catch(() => {});
   });
 
-  // Express knows an error handler by its four arguments, so `next` stays even though it's unused.
-  router.use((err, req, res, next) => {
-    console.error(`Studio ran into a problem: ${err.message}`);
-    if (res.headersSent) return res.destroy();
-    res.status(500).json({ error: `Studio ran into a problem: ${err.message}` });
-  });
-
   return router;
+}
+
+const CLIENT_ERRORS = { 413: "That request is too large." };
+
+// Mounted after the routes at /api/studio, so it also sees body-parser errors. It never echoes
+// the request: details of unexpected problems go to the terminal only.
+// Express knows an error handler by its four arguments, so `next` stays even though it's unused.
+export function studioErrors(err, req, res, next) {
+  if (res.headersSent) return res.destroy();
+  // Express's own message for an id it can't decode (like %E0); that can't be a project.
+  if (/^Failed to decode param/.test(err?.message)) return res.status(404).json({ error: "No such project." });
+  const status = err?.status ?? err?.statusCode;
+  if (Number.isInteger(status) && status >= 400 && status < 500) {
+    return res.status(status).json({ error: CLIENT_ERRORS[status] ?? "Studio couldn't read that request." });
+  }
+  console.error(`Studio ran into a problem: ${err?.message ?? err}`);
+  res.status(500).json({ error: "Studio ran into an unexpected problem. Try again, or restart Studio." });
 }

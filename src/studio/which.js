@@ -20,12 +20,15 @@ function isExecutable(file) {
 }
 
 // The absolute path of a command found on PATH (with PATHEXT on Windows), or the bare name
-// when it isn't found. Only absolute PATH folders are searched, never the current folder:
+// when it isn't found (callers must never spawn a bare name; see createStudio). Only absolute PATH folders are searched, never the current folder:
 // Studio runs the CLIs inside project folders, where a generated file named like a CLI
 // (claude.cmd, say) must never be picked up instead.
 export function findExecutable(name, { env = process.env } = {}) {
   if (/[\\/]/.test(name)) return path.resolve(name);
-  const dirs = (envVar(env, "PATH") ?? "").split(path.delimiter).filter((d) => d && path.isAbsolute(d));
+  const dirs = (envVar(env, "PATH") ?? "")
+    .split(path.delimiter)
+    .map((d) => (/^".*"$/.test(d) ? d.slice(1, -1) : d)) // Windows allows quoted entries, as node-which knows
+    .filter((d) => d && path.isAbsolute(d));
   let exts = [""];
   if (WINDOWS) {
     const pathext = (envVar(env, "PATHEXT") || ".COM;.EXE;.BAT;.CMD").split(";").filter(Boolean);

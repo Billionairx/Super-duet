@@ -13,10 +13,12 @@ const BUSY = "Studio is still working on this project. Wait, or press Stop.";
 
 // A server on a free port with its own temp Studio folder. Cleanup stops runs and apps
 // before deleting the folder, because Windows won't delete a folder a running app uses.
-async function start(t, { env = {}, checkSetup = async () => READY, change = (s) => s } = {}) {
+// `checkSetup: null` keeps createStudio's own; `options` go to createStudio.
+async function start(t, { env = {}, checkSetup = async () => READY, options, change = (s) => s } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "studio-routes-"));
   const config = loadConfig({ MOCK: "1", STUDIO_DIR: root, ...env }, []);
-  const studio = change({ ...createStudio(config), checkSetup });
+  const made = createStudio(config, options);
+  const studio = change(checkSetup ? { ...made, checkSetup } : made);
   const app = createApp({ config, studio });
   const server = await new Promise((resolve) => {
     const s = app.listen(0, "127.0.0.1", () => resolve(s));
@@ -33,8 +35,18 @@ async function start(t, { env = {}, checkSetup = async () => READY, change = (s)
   return { base, root, studio, api: `${base}/api/studio` };
 }
 
-const post = (url, body = {}) =>
-  fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+const post = (url, body = {}, headers = {}) =>
+  fetch(url, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
+
+// A process runner that records every call and answers like a signed-in CLI.
+function recordingRun() {
+  const calls = [];
+  const run = async (opts) => {
+    calls.push(opts);
+    return { code: 0, stdout: '{"loggedIn":true}', stderr: "", killed: false };
+  };
+  return { calls, run };
+}
 
 async function waitFor(fn, timeoutMs = 10000) {
   const deadline = Date.now() + timeoutMs;
@@ -208,7 +220,9 @@ test("a project folder that can't be made gives a plain 500, and the server keep
   const res = await post(`${api}/projects`, { prompt: "Build a todo app" });
   assert.equal(res.status, 500);
   assert.equal(logged.mock.callCount(), 1);
-  assert.deepEqual(await res.json(), { error: "Studio ran into a problem: disk full" });
+  const { error } = await res.json();
+  assert.equal(error, "Studio ran into an unexpected problem. Try again, or restart Studio.");
+  assert.match(logged.mock.calls[0].arguments.join(" "), /disk full/, "the details go to the terminal");
   assert.equal((await fetch(`${api}/projects`)).status, 200);
 });
 
@@ -361,7 +375,7 @@ test("file view refuses paths outside the app folder", async (t) => {
   assert.equal((await fetch(`${api}/projects/${id}/file?path=lib`)).status, 404);
 });
 
-test("files and file view never follow a symlink out of the app folder", async (t) => {
+test("files and file view never follow a file symlink out of the app folder", async (t) => {
   const { api, studio, root } = await start(t);
   const id = studio.store.createProject("Build a todo app").id;
   const { appDir } = studio.store.getProject(id);
@@ -369,19 +383,57 @@ test("files and file view never follow a symlink out of the app folder", async (
   fs.writeFileSync(secret, "top secret");
   try {
     fs.symlinkSync(secret, path.join(appDir, "link.txt"));
-    fs.symlinkSync(root, path.join(appDir, "linkdir"), "junction");
   } catch (err) {
-    if (err.code === "EPERM") return t.skip("symlinks need extra rights here");
+    if (err.code === "EPERM") return t.skip("file symlinks need extra rights here");
     throw err;
   }
   fs.writeFileSync(path.join(appDir, "ok.txt"), "fine");
 
   const files = await (await fetch(`${api}/projects/${id}/files`)).json();
   assert.deepEqual(files.map((f) => f.path), ["ok.txt"]);
-  for (const p of ["link.txt", "linkdir/secret.txt"]) {
+  const res = await fetch(`${api}/projects/${id}/file?path=link.txt`);
+  assert.equal(res.status, 400);
+  assert.doesNotMatch(await res.text(), /top secret/);
+});
+
+// Junctions need no extra rights on Windows, so this runs everywhere.
+test("files and file view never follow a directory link (junction) out of the app folder", async (t) => {
+  const { api, studio, root } = await start(t);
+  const id = studio.store.createProject("Build a todo app").id;
+  const { appDir } = studio.store.getProject(id);
+  const outside = path.join(root, "outside");
+  fs.mkdirSync(outside);
+  fs.writeFileSync(path.join(outside, "secret.txt"), "top secret");
+  fs.symlinkSync(outside, path.join(appDir, "linkdir"), "junction");
+  fs.writeFileSync(path.join(appDir, "ok.txt"), "fine");
+
+  const files = await (await fetch(`${api}/projects/${id}/files`)).json();
+  assert.deepEqual(files.map((f) => f.path), ["ok.txt"]);
+  for (const p of ["linkdir/secret.txt", "linkdir\\secret.txt"]) {
     const res = await fetch(`${api}/projects/${id}/file?path=${encodeURIComponent(p)}`);
-    assert.equal(res.status, 400, p);
+    assert.ok([400, 404].includes(res.status), `${p}: ${res.status}`);
     assert.doesNotMatch(await res.text(), /top secret/);
+  }
+  const zip = Buffer.from(await (await fetch(`${api}/projects/${id}/download`)).arrayBuffer());
+  assert.deepEqual(zipNames(zip), ["ok.txt"]);
+});
+
+test("file view: Windows-style paths never reach outside the app folder, on any system", async (t) => {
+  const { api, studio } = await start(t);
+  const id = await newProject(api);
+  await settled(api, id, studio);
+  const { appDir, dataDir } = studio.store.getProject(id);
+  const stateText = fs.readFileSync(path.join(dataDir, "state.json"), "utf8");
+  assert.ok(fs.existsSync(path.join(appDir, "index.html")));
+  for (const p of ["..\\studio\\state.json", "\\\\server\\share\\x", "C:foo", "C:\\Windows\\win.ini", "\\studio\\state.json", "app\\..\\..\\studio\\state.json"]) {
+    const res = await fetch(`${api}/projects/${id}/file?path=${encodeURIComponent(p)}`);
+    assert.ok([400, 404].includes(res.status), `${JSON.stringify(p)}: ${res.status}`);
+    const body = await res.text();
+    assert.ok(!body.includes(stateText.slice(0, 40)), `${JSON.stringify(p)} returned the state file`);
+    assert.ok(JSON.parse(body).error);
+  }
+  for (const p of ["\\\\server\\share\\x", "C:\\Windows\\win.ini"]) {
+    assert.equal((await fetch(`${api}/projects/${id}/file?path=${encodeURIComponent(p)}`)).status, 400, p);
   }
 });
 
@@ -463,4 +515,133 @@ test("unknown or invalid project ids give 404", async (t) => {
     const res = await post(`${api}/projects/nope-1234/${action}`, { text: "hi" });
     assert.equal(res.status, 404, action);
   }
+});
+
+test("real mode: a CLI that isn't found is not installed, is never spawned, and blocks new projects", async (t) => {
+  const { calls, run } = recordingRun();
+  const { api, studio } = await start(t, { env: { MOCK: "0" }, checkSetup: null, options: { find: (name) => name, run } });
+  const setup = await (await fetch(`${api}/setup`)).json();
+  assert.deepEqual(setup, {
+    claude: { installed: false, signedIn: false },
+    codex: { installed: false, signedIn: false },
+    mock: false,
+  });
+  const res = await post(`${api}/projects`, { prompt: "Build a todo app" });
+  assert.equal(res.status, 409);
+  assert.equal((await res.json()).error, "Finish setup first: Claude Code is not installed, and Codex is not installed.");
+
+  // Even when a run is started directly, the engine refuses instead of spawning a bare name.
+  const id = studio.store.createProject("Build a todo app").id;
+  assert.equal(await studio.runner.start(id, "Build a todo app", "new"), "failed");
+  const last = studio.store.readTimeline(id).at(-1);
+  assert.match(last.summary, /Codex isn't installed/);
+  assert.equal(calls.length, 0, "nothing was spawned");
+});
+
+test("real mode: a CLI installed after Studio started is found without a restart", async (t) => {
+  const { calls, run } = recordingRun();
+  let installed = false;
+  const find = (name) => (installed ? process.execPath : name);
+  const { api, studio } = await start(t, { env: { MOCK: "0" }, checkSetup: null, options: { find, run } });
+
+  assert.equal((await (await fetch(`${api}/setup`)).json()).codex.installed, false);
+  assert.equal((await post(`${api}/projects`, { prompt: "Build a todo app" })).status, 409);
+
+  installed = true;
+  assert.deepEqual(await (await fetch(`${api}/setup`)).json(), { ...READY, mock: false });
+  const id = await newProject(api);
+  await settled(api, id, studio);
+
+  const { appDir } = studio.store.getProject(id);
+  assert.ok(calls.length >= 5, "setup checks and at least one engine call");
+  for (const c of calls) {
+    assert.equal(c.cmd, process.execPath);
+    assert.equal(c.env?.NoDefaultCurrentDirectoryInExePath, "1");
+  }
+  assert.ok(calls.some((c) => c.cwd === appDir && c.args[0] === "exec"), "Codex ran in the app folder");
+});
+
+test("an undecodable project id gives the plain 404, without echoing the request", async (t) => {
+  const { api } = await start(t);
+  for (const p of ["/projects/%E0", "/projects/%E0/files"]) {
+    const res = await fetch(`${api}${p}`);
+    assert.equal(res.status, 404, p);
+    assert.deepEqual(await res.json(), { error: "No such project." });
+  }
+});
+
+test("a broken JSON body gives a plain 400 that doesn't echo it", async (t) => {
+  const { api } = await start(t);
+  const res = await fetch(`${api}/projects`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: '{"prompt": "evil-marker',
+  });
+  assert.equal(res.status, 400);
+  assert.match(res.headers.get("content-type"), /application\/json/);
+  const body = await res.text();
+  assert.doesNotMatch(body, /evil-marker/);
+  assert.ok(JSON.parse(body).error);
+});
+
+test("Studio actions from other websites are refused", async (t) => {
+  const { api, base, studio } = await start(t);
+  const id = studio.store.createProject("Build a todo app").id;
+  const url = `${api}/projects/${id}/resume`;
+  const host = new URL(base).host;
+
+  for (const headers of [
+    { origin: "http://evil.example" },
+    { origin: "null" },
+    { origin: `http://localhost:${new URL(base).port}` },
+    { "sec-fetch-site": "cross-site" },
+    { "sec-fetch-site": "same-site" },
+    { origin: base, "sec-fetch-site": "cross-site" },
+  ]) {
+    const res = await post(url, {}, headers);
+    assert.equal(res.status, 403, JSON.stringify(headers));
+    assert.ok((await res.json()).error);
+  }
+  for (const action of ["stop", "another-round", "open", "messages"]) {
+    assert.equal((await post(`${api}/projects/${id}/${action}`, { text: "hi" }, { origin: "http://evil.example" })).status, 403);
+  }
+  assert.equal((await post(`${api}/projects`, { prompt: "x" }, { "sec-fetch-site": "cross-site" })).status, 403);
+  assert.equal(studio.store.listProjects().length, 1, "no new project");
+
+  // The page itself: same origin, or a request with no browser headers at all.
+  for (const headers of [{ origin: base }, { origin: `http://${host.toUpperCase()}` }, { "sec-fetch-site": "same-origin" }, { "sec-fetch-site": "none" }, {}]) {
+    const res = await post(url, {}, headers);
+    assert.equal(res.status, 409, JSON.stringify(headers)); // allowed through, then "can't resume"
+  }
+});
+
+test("Studio actions must send JSON", async (t) => {
+  const { api, studio } = await start(t);
+  const id = studio.store.createProject("Build a todo app").id;
+  const plain = await fetch(`${api}/projects/${id}/resume`, { method: "POST", headers: { "content-type": "text/plain" }, body: "{}" });
+  assert.equal(plain.status, 415);
+  assert.ok((await plain.json()).error);
+  const form = await fetch(`${api}/projects`, {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: "prompt=Build",
+  });
+  assert.equal(form.status, 415);
+  assert.equal((await fetch(`${api}/projects/${id}/stop`, { method: "POST" })).status, 415);
+  const ok = await fetch(`${api}/projects/${id}/resume`, {
+    method: "POST",
+    headers: { "content-type": "application/json; charset=utf-8" },
+    body: "{}",
+  });
+  assert.equal(ok.status, 409);
+});
+
+test("while Studio shuts down, new actions are refused and reading still works", async (t) => {
+  const { api, studio } = await start(t);
+  studio.closing = true;
+  const res = await post(`${api}/projects`, { prompt: "Build a todo app" });
+  assert.equal(res.status, 503);
+  assert.deepEqual(await res.json(), { error: "Studio is shutting down." });
+  assert.deepEqual(studio.store.listProjects(), []);
+  assert.equal((await fetch(`${api}/projects`)).status, 200);
 });

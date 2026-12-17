@@ -325,6 +325,32 @@ test("recover: a project left running becomes stopped, and resume completes it",
   assert.equal(commitCount(appDir) >= 2, true);
 });
 
+test("recover: a project left running with a question pending becomes needs_you, and the answer completes it", async (t) => {
+  const { store, id, appDir } = setup(t);
+  git.initRepo(appDir);
+  store.saveState(id, {
+    request: "Build a todo app",
+    kind: "new",
+    phase: "build",
+    round: 0,
+    checkRetries: 0,
+    claudeSession: null,
+    pendingQuestion: "Which colour?",
+    paused: null,
+    openIssues: null,
+    plan: "1. Pages",
+    testOutput: null,
+    pendingAnswer: null,
+  });
+  assert.equal(store.getProject(id).status, "running");
+
+  const fakes = createFakeEngines();
+  const runner = createRunner({ store, git, engines: fakes, appRunner: stubAppRunner(), maxReviews: 3 });
+  runner.recover();
+  assert.equal(store.getProject(id).status, "needs_you");
+  assert.equal(await runner.answer(id, "Blue"), "done");
+});
+
 test("busy: a second start or resume while running rejects", async (t) => {
   const fakes = createFakeEngines({ delayMs: 50 });
   const { runner, id } = setup(t, { engines: fakes });

@@ -3,6 +3,7 @@ import { spawn } from "cross-spawn";
 import { loadConfig } from "./config.js";
 import { createApp } from "./server.js";
 import { createStudio } from "./studio/routes.js";
+import { findExecutable } from "./studio/which.js";
 
 const SHUTDOWN_CAP_MS = 5000;
 
@@ -10,19 +11,21 @@ const config = loadConfig();
 const studio = createStudio(config);
 const app = createApp({ config, studio });
 
-// A run that was mid-step when Studio last closed is shown as stopped.
+// A run that was mid-step when Studio last closed is shown as stopped (or as waiting for the
+// owner, if it had already asked a question).
 studio.runner.recover();
 
-// Best effort: if no browser opens, the address is in the log.
+// Best effort: if no browser opens, the address is in the log. The opener is found by its
+// full path, so nothing in Studio's own folder is run instead.
 function openBrowser(url) {
   const [cmd, args] =
     process.platform === "win32"
-      ? ["cmd", ["/c", "start", "", url]]
+      ? [process.env.ComSpec || "cmd.exe", ["/c", "start", "", url]]
       : process.platform === "darwin"
         ? ["open", [url]]
         : ["xdg-open", [url]];
   try {
-    const child = spawn(cmd, args, { detached: true, stdio: "ignore", windowsHide: true });
+    const child = spawn(findExecutable(cmd), args, { detached: true, stdio: "ignore", windowsHide: true });
     child.on("error", () => {});
     child.unref();
   } catch {
@@ -30,7 +33,7 @@ function openBrowser(url) {
   }
 }
 
-app.listen(config.port, "127.0.0.1", () => {
+const server = app.listen(config.port, "127.0.0.1", () => {
   const url = `http://127.0.0.1:${config.port}`;
   console.log(`Super-duet Studio is running at ${url}  (Duet: /duet/)`);
   if (config.mock) console.log("Mock mode: stand-in models, no API calls, no cost.");
@@ -39,10 +42,13 @@ app.listen(config.port, "127.0.0.1", () => {
 });
 
 // Stop every running project and every app Studio started, then exit, within a few seconds.
+// From the first signal on, Studio takes no new actions and no new connections.
 let shuttingDown = false;
 async function shutdown() {
   if (shuttingDown) return;
   shuttingDown = true;
+  studio.closing = true;
+  server.close();
   const stopEverything = (async () => {
     const running = studio.store.listProjects().filter((p) => studio.runner.isRunning(p.id));
     // Apps go too, so a run that is checking its app isn't left waiting on it.
@@ -53,5 +59,6 @@ async function shutdown() {
   await Promise.race([stopEverything.catch(() => {}), cap]);
   process.exit(0);
 }
-process.on("SIGINT", shutdown);
-process.on("SIGTERM", shutdown);
+// SIGHUP: the terminal (or, on Windows, the console window) was closed. SIGBREAK: Ctrl+Break on Windows.
+const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP", ...(process.platform === "win32" ? ["SIGBREAK"] : [])];
+for (const signal of SIGNALS) process.on(signal, shutdown);

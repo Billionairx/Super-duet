@@ -343,12 +343,13 @@ export function createRunner({ store, git, engines, appRunner, maxReviews = 3 })
     return launch(id, () => store.saveState(id, { ...state, phase: "fix", checkRetries: 0 }));
   }
 
-  // At startup: a run that was mid-step when Studio closed is shown as stopped.
+  // At startup: a run that was mid-step when Studio closed is shown as stopped, unless it had
+  // already asked the owner a question (Studio closed before it could say so): that one waits for the answer.
   function recover() {
     for (const p of store.listProjects()) {
       if (p.status !== "running" || runs.has(p.id)) continue;
       try {
-        setStatus(p.id, "stopped");
+        setStatus(p.id, store.loadState(p.id)?.pendingQuestion ? "needs_you" : "stopped");
       } catch {
         // one unreadable project must not keep the others from recovering
       }

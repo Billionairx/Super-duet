@@ -5,7 +5,7 @@ import { publicConfig } from "./config.js";
 import { createProviders } from "./providers/index.js";
 import { runCollaboration, hideKeys } from "./orchestrator.js";
 import { newRunId, saveRun, listRuns, getRun } from "./runStore.js";
-import { createStudio, studioRoutes } from "./studio/routes.js";
+import { createStudio, studioRoutes, studioErrors } from "./studio/routes.js";
 
 const publicDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "public");
 const MAX_TASK_CHARS = 20_000;
@@ -158,7 +158,7 @@ export function createApp({ config, makeProviders = () => createProviders(config
     res.json(saved);
   });
 
-  app.use("/api/studio", studioRoutes({ config, studio }));
+  app.use("/api/studio", studioRoutes({ config, studio }), studioErrors);
 
   // Duet's page uses relative asset paths, so it needs the trailing slash.
   app.use((req, res, next) => (req.path === "/duet" ? res.redirect(301, "/duet/") : next()));

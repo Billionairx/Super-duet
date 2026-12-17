@@ -9,7 +9,7 @@
   },
   "scripts": {
     "start": "node src/index.js",
-    "dev": "MOCK=1 node src/index.js",
+    "dev": "node src/index.js --mock",
     "test": "node --test"
   },
   "dependencies": {

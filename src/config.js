@@ -9,7 +9,7 @@ function num(value, fallback) {
   return Number.isFinite(n) && n >= 0 ? n : fallback;
 }
 
-export function loadConfig(env = process.env) {
+export function loadConfig(env = process.env, argv = process.argv) {
   return {
     anthropicKey: env.ANTHROPIC_API_KEY || "",
     openaiKey: env.OPENAI_API_KEY || "",
@@ -21,7 +21,7 @@ export function loadConfig(env = process.env) {
     },
     spendCapUsd: num(env.SPEND_CAP_USD, 1),
     defaultRounds: Math.min(10, Math.max(1, Math.round(num(env.DEFAULT_ROUNDS, 3)) || 3)),
-    mock: env.MOCK === "1" || env.MOCK === "true",
+    mock: env.MOCK === "1" || env.MOCK === "true" || argv.includes("--mock"),
     mockDelayMs: num(env.MOCK_DELAY_MS, 0),
     port: num(env.PORT, 3000),
     runsDir: env.RUNS_DIR || path.join(projectRoot, "runs"),

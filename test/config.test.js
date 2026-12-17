@@ -38,3 +38,8 @@ test("publicConfig never includes the API keys", () => {
   assert.deepEqual(pub.keysPresent, { claude: true, openai: true });
   assert.deepEqual(publicConfig(loadConfig({})).keysPresent, { claude: false, openai: false });
 });
+
+test("a --mock flag turns on mock mode without environment variables", () => {
+  assert.equal(loadConfig({}, ["node", "src/index.js", "--mock"]).mock, true);
+  assert.equal(loadConfig({}, ["node", "src/index.js"]).mock, false);
+});

@@ -87,3 +87,24 @@ test("timeout kills the whole tree in shell mode", async () => {
   });
   assert.equal(open, false, "the app's port is closed");
 });
+
+test("resolves killed even when a grandchild escapes the kill and holds the pipes", { skip: process.platform === "win32" }, async () => {
+  const script =
+    "const c=require('child_process').spawn(process.execPath,['-e','setTimeout(()=>{},30000)']," +
+    "{detached:true,stdio:['ignore','inherit','inherit']});console.log(c.pid);setTimeout(()=>{},30000)";
+  let grandchild;
+  try {
+    const t0 = Date.now();
+    const r = await runProcess({
+      cmd: node,
+      args: ["-e", script],
+      timeoutMs: 300,
+      onLine: (l) => { grandchild = Number(l); },
+    });
+    assert.equal(r.killed, true);
+    assert.ok(grandchild, "grandchild reported its pid");
+    assert.ok(Date.now() - t0 < 5000, "resolved promptly");
+  } finally {
+    if (grandchild) try { process.kill(grandchild, "SIGKILL"); } catch {}
+  }
+});

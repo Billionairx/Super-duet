@@ -1,12 +1,15 @@
 import { execFile } from "node:child_process";
 import { spawn } from "cross-spawn";
 
+const KILL_GRACE_MS = 2000;
 const WINDOWS = process.platform === "win32";
 
 // Kill the child and everything it started, so a shell never leaves the app running.
 function killTree(child) {
   if (WINDOWS) {
-    execFile("taskkill", ["/pid", String(child.pid), "/T", "/F"], () => {});
+    execFile("taskkill", ["/pid", String(child.pid), "/T", "/F"], (err) => {
+      if (err) child.kill();
+    });
     return;
   }
   try {
@@ -25,12 +28,14 @@ export function runProcess({ cmd, args = [], cwd, input = "", signal, timeoutMs,
     let killed = false;
     let settled = false;
     let timer;
+    let graceTimer;
     let child;
 
     const finish = (code) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      clearTimeout(graceTimer);
       signal?.removeEventListener("abort", stop);
       if (pending && onLine) onLine(pending);
       resolve({ code, stdout, stderr, killed });
@@ -40,6 +45,12 @@ export function runProcess({ cmd, args = [], cwd, input = "", signal, timeoutMs,
       if (killed || settled) return;
       killed = true;
       if (child?.pid) killTree(child);
+      // A process that escaped the tree kill can hold the pipes open forever; stop waiting for it.
+      graceTimer = setTimeout(() => {
+        child.stdout.destroy();
+        child.stderr.destroy();
+        finish(null);
+      }, KILL_GRACE_MS);
     };
 
     if (signal?.aborted) {

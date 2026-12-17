@@ -8,7 +8,11 @@
   "engines": {
     "node": ">=22"
   },
+  "bin": {
+    "ask-chatgpt": "bin/ask-chatgpt.js"
+  },
   "scripts": {
+    "ask": "node bin/ask-chatgpt.js",
     "start": "node src/index.js",
     "dev": "node src/index.js --mock",
     "test": "node --test"

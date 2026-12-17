@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Duet</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 20 12%22%3E%3Ccircle cx=%226%22 cy=%226%22 r=%225%22 fill=%22%235b4bc4%22/%3E%3Ccircle cx=%2214%22 cy=%226%22 r=%225%22 fill=%22%230f7b6c%22/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top">
+    <h1 class="brand"><span class="mark mark-claude" aria-hidden="true"></span><span class="mark mark-openai" aria-hidden="true"></span>Duet</h1>
+    <p class="models" id="models">Loading…</p>
+    <button type="button" class="ghost" id="history-toggle" aria-expanded="false" aria-controls="history">Past runs</button>
+  </header>
+
+  <p class="banner" id="mock-banner" hidden>Mock mode: stand-in models, no API calls, no cost.</p>
+
+  <aside class="history" id="history" hidden>
+    <h2>Past runs</h2>
+    <ul id="history-list"></ul>
+    <p class="empty" id="history-empty" hidden>Nothing yet. Finished runs show up here.</p>
+  </aside>
+
+  <main class="page">
+    <form class="task" id="task-form">
+      <label for="task">What should they work on?</label>
+      <textarea id="task" rows="4" maxlength="20000" placeholder="Write a launch email for my budgeting app, aimed at students. Under 150 words." required></textarea>
+      <div class="controls">
+        <fieldset class="lead">
+          <legend>Who drafts first</legend>
+          <label><input type="radio" name="lead" value="claude" checked> Claude</label>
+          <label><input type="radio" name="lead" value="openai"> ChatGPT</label>
+        </fieldset>
+        <label class="rounds">Rounds <input type="number" id="rounds" min="1" max="10" value="3"></label>
+        <button type="submit" id="start">Start</button>
+        <button type="button" class="ghost" id="stop" hidden>Stop</button>
+      </div>
+      <p class="warning" id="key-warning" hidden></p>
+      <p class="error" id="form-error" role="alert" hidden></p>
+    </form>
+
+    <section class="final" id="final" hidden aria-live="polite">
+      <div class="final-head">
+        <h2>Final answer</h2>
+        <p class="status" id="status"></p>
+        <button type="button" class="ghost" id="copy">Copy</button>
+      </div>
+      <div class="final-text" id="final-text"></div>
+      <p class="cost" id="cost"></p>
+    </section>
+
+    <section class="score" id="score" aria-label="How they worked on it">
+      <ol class="turns" id="turns"></ol>
+    </section>
+
+    <form class="note" id="note-form" hidden>
+      <label for="note" class="visually-hidden">Note for the next turn</label>
+      <input id="note" maxlength="5000" placeholder="Add a note for the next turn, e.g. “keep it under 100 words”" autocomplete="off">
+      <button type="submit">Send note</button>
+      <p class="note-status" id="note-status" aria-live="polite"></p>
+    </form>
+  </main>
+
+  <script src="app.js" type="module"></script>
+</body>
+</html>

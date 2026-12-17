@@ -123,7 +123,19 @@ function setLive(on) {
   if (!on) $("note-status").textContent = "";
 }
 
+// Turns still streaming when a run ends (Stop, error) didn't finish; say so.
+function markInterrupted() {
+  for (const el of turnEls) {
+    if (el && el.li.classList.contains("writing")) {
+      el.li.classList.remove("writing");
+      el.li.classList.add("interrupted");
+      el.meta.textContent = "interrupted";
+    }
+  }
+}
+
 function renderDone(event) {
+  markInterrupted();
   // A finished run opened from history arrives as one `done` event with all turns.
   if (turnEls.length === 0 && event.turns?.length) {
     let noteIdx = 0;
@@ -189,12 +201,18 @@ function watch(id) {
         break;
     }
   };
-  source.onerror = () => {
-    if (source && source.readyState === EventSource.CLOSED) {
-      $("form-error").hidden = false;
-      $("form-error").textContent = "Lost the connection to Duet. Is the server still running?";
-      setLive(false);
-    }
+  source.onerror = async () => {
+    if (!source || source.readyState !== EventSource.CLOSED) return; // the browser is retrying
+    source = null;
+    setLive(false);
+    markInterrupted();
+    const res = await fetch(`/api/runs/${id}`).catch(() => null);
+    $("form-error").hidden = false;
+    $("form-error").textContent =
+      res && res.status === 404
+        ? "That run no longer exists. It may have been lost when Duet restarted. Start a new one above."
+        : "Lost the connection to Duet. Check that the server is still running, then reload the page.";
+    if (res && res.status === 404) history.replaceState(null, "", location.pathname);
   };
 }
 

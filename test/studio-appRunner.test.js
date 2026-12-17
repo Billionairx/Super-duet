@@ -45,10 +45,28 @@ function get(url) {
   });
 }
 
+// One cleanup per test: stop the apps first, then delete their folders.
+// Windows refuses to delete a folder a running app is using, and a leftover app
+// keeps the test process from exiting.
+const cleanups = new WeakMap();
+function cleanupFor(t) {
+  if (!cleanups.has(t)) {
+    const c = { runners: [], dirs: [] };
+    cleanups.set(t, c);
+    t.after(async () => {
+      await Promise.all(c.runners.map((r) => r.stopAll()));
+      for (const dir of c.dirs) {
+        fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+      }
+    });
+  }
+  return cleanups.get(t);
+}
+
 // A temp app folder with server.js and (unless studio is null) a studio.json.
 function makeApp(t, { server = SERVER, studio } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "studio app-"));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  cleanupFor(t).dirs.push(dir);
   fs.writeFileSync(path.join(dir, "package.json"), '{"type":"commonjs"}');
   fs.writeFileSync(path.join(dir, "server.js"), server);
   if (studio !== null) {
@@ -60,7 +78,7 @@ function makeApp(t, { server = SERVER, studio } = {}) {
 
 function makeRunner(t, opts) {
   const runner = createAppRunner(opts);
-  t.after(() => runner.stopAll());
+  cleanupFor(t).runners.push(runner);
   return runner;
 }
 

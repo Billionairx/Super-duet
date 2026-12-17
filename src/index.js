@@ -34,7 +34,8 @@ function openBrowser(url) {
 }
 
 const server = app.listen(config.port, "127.0.0.1", () => {
-  const url = `http://127.0.0.1:${config.port}`;
+  // The bound port, which differs from config.port when PORT=0 asks for any free one.
+  const url = `http://127.0.0.1:${server.address().port}`;
   console.log(`Super-duet Studio is running at ${url}  (Duet: /duet/)`);
   if (config.mock) console.log("Mock mode: stand-in models, no API calls, no cost.");
   else if (!config.openaiKey) console.log("Note: OPENAI_API_KEY is not set, so Duet (/duet/) will refuse runs until it is.");

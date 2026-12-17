@@ -1,5 +1,7 @@
 # Super-duet
 
+[![Tests](https://github.com/Billionairx/Super-duet/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/Billionairx/Super-duet/actions/workflows/test.yml)
+
 Give Claude and ChatGPT one task and watch them work on it together. One drafts,
 the other reviews, the first revises, until the reviewer approves or a limit stops them.
 Everything runs on your own computer.

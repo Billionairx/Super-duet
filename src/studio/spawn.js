@@ -20,7 +20,8 @@ function killTree(child) {
 }
 
 // Never rejects. With shell: true, `cmd` is the whole command string and `args` is empty.
-export function runProcess({ cmd, args = [], cwd, input = "", signal, timeoutMs, onLine, shell = false }) {
+// `env` is merged over process.env.
+export function runProcess({ cmd, args = [], cwd, input = "", signal, timeoutMs, onLine, shell = false, env }) {
   return new Promise((resolve) => {
     let stdout = "";
     let stderr = "";
@@ -59,7 +60,14 @@ export function runProcess({ cmd, args = [], cwd, input = "", signal, timeoutMs,
     }
 
     try {
-      child = spawn(cmd, args, { cwd, shell, detached: !WINDOWS, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
+      child = spawn(cmd, args, {
+        cwd,
+        shell,
+        env: env ? { ...process.env, ...env } : process.env,
+        detached: !WINDOWS,
+        windowsHide: true,
+        stdio: ["pipe", "pipe", "pipe"],
+      });
     } catch (err) {
       resolve({ code: null, stdout, stderr: `${cmd}: ${err.message}`, killed });
       return;

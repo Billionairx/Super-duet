@@ -108,3 +108,12 @@ test("resolves killed even when a grandchild escapes the kill and holds the pipe
     if (grandchild) try { process.kill(grandchild, "SIGKILL"); } catch {}
   }
 });
+
+test("env is merged over the parent environment", async () => {
+  const r = await runProcess({
+    cmd: node,
+    args: ["-e", "console.log(process.env.STUDIO_TEST_PORT + ' ' + Boolean(process.env.PATH || process.env.Path))"],
+    env: { STUDIO_TEST_PORT: "4123" },
+  });
+  assert.equal(r.stdout.trim(), "4123 true");
+});

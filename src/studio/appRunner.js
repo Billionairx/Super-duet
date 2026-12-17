@@ -6,7 +6,8 @@ import { runProcess } from "./spawn.js";
 const MISSING = "The app has no studio.json, so Studio doesn't know how to start it.";
 const TEST_OUTPUT_CHARS = 20000;
 const POLL_MS = 500;
-const CONNECT_TIMEOUT_MS = 1000;
+// A local listener accepts in milliseconds; on Windows a refused loopback connect is retried for ~2 s.
+const CONNECT_TIMEOUT_MS = 300;
 
 const invalid = (reason) => ({ ok: false, error: `studio.json is invalid: ${reason}` });
 
@@ -36,14 +37,14 @@ export function readStudioJson(appDir) {
 }
 
 // True when something accepts a TCP connection on 127.0.0.1:<port>.
-function portAnswers(port) {
+function portAnswers(port, timeoutMs = CONNECT_TIMEOUT_MS) {
   return new Promise((resolve) => {
     const sock = net.connect(port, "127.0.0.1");
     const done = (open) => {
       sock.destroy();
       resolve(open);
     };
-    sock.setTimeout(CONNECT_TIMEOUT_MS, () => done(false));
+    sock.setTimeout(timeoutMs, () => done(false));
     sock.once("connect", () => done(true));
     sock.once("error", () => done(false));
   });
@@ -62,6 +63,23 @@ export function createAppRunner({ run = runProcess, startTimeoutMs = 60000, test
   const live = new Set(); // every app this runner has started and not yet seen settle
   const opened = new Map(); // projectId -> app started by open()
   const opening = new Map(); // projectId -> open() in progress
+  const portLocks = new Map(); // port -> tail of the queue of starts on that port
+
+  // Run fn alone on this port, so two apps are never started on one port at once.
+  async function withPortLock(port, fn) {
+    const prev = portLocks.get(port) ?? Promise.resolve();
+    let release;
+    const mine = new Promise((resolve) => { release = resolve; });
+    const tail = prev.then(() => mine);
+    portLocks.set(port, tail);
+    await prev;
+    try {
+      return await fn();
+    } finally {
+      release();
+      if (portLocks.get(port) === tail) portLocks.delete(port);
+    }
+  }
 
   async function stop(app) {
     app.controller.abort();
@@ -69,6 +87,7 @@ export function createAppRunner({ run = runProcess, startTimeoutMs = 60000, test
   }
 
   // Start the app and wait for its port. Resolves { ok: true, app } or { ok: false, error }.
+  // Call only inside withPortLock(port).
   async function start(appDir, { start: cmd, port }) {
     // Our own open apps on this folder or this port would block it; stop them first.
     for (const [id, app] of opened) {
@@ -77,7 +96,10 @@ export function createAppRunner({ run = runProcess, startTimeoutMs = 60000, test
         await stop(app);
       }
     }
-    if (await portAnswers(port)) return { ok: false, error: `Port ${port} is already in use by another program.` };
+    // The port check and every probe count against the start timeout.
+    const deadline = Date.now() + startTimeoutMs;
+    const probe = () => portAnswers(port, Math.max(1, Math.min(CONNECT_TIMEOUT_MS, deadline - Date.now())));
+    if (await probe()) return { ok: false, error: `Port ${port} is already in use by another program.` };
 
     const controller = new AbortController();
     const app = { appDir, port, controller, exited: null };
@@ -90,9 +112,9 @@ export function createAppRunner({ run = runProcess, startTimeoutMs = 60000, test
     );
     live.add(app);
 
-    const deadline = Date.now() + startTimeoutMs;
     for (;;) {
-      if (await portAnswers(port)) return { ok: true, app };
+      const answers = await probe();
+      // An app that exited has failed, even if something else now answers on its port.
       if (app.exited) {
         if (controller.signal.aborted) return { ok: false, error: "The app was stopped." };
         const { code, stdout, stderr } = app.exited;
@@ -102,6 +124,7 @@ export function createAppRunner({ run = runProcess, startTimeoutMs = 60000, test
           error: line ? `The app stopped right away: ${line}` : `The app stopped right away (exit code ${code}).`,
         };
       }
+      if (answers) return { ok: true, app };
       const left = deadline - Date.now();
       if (left <= 0) {
         await stop(app);
@@ -124,10 +147,12 @@ export function createAppRunner({ run = runProcess, startTimeoutMs = 60000, test
       testOutput = testOutput.slice(-TEST_OUTPUT_CHARS);
     }
 
-    const started = await start(appDir, config);
-    if (!started.ok) return { ok: false, error: started.error, testOutput };
-    await stop(started.app);
-    return { ok: true, testOutput };
+    return withPortLock(config.port, async () => {
+      const started = await start(appDir, config);
+      if (!started.ok) return { ok: false, error: started.error, testOutput };
+      await stop(started.app);
+      return { ok: true, testOutput };
+    });
   }
 
   async function openApp(projectId, appDir) {
@@ -141,10 +166,12 @@ export function createAppRunner({ run = runProcess, startTimeoutMs = 60000, test
     }
     const config = readStudioJson(appDir);
     if (!config.ok) return { ok: false, error: config.error };
-    const started = await start(appDir, config);
-    if (!started.ok) return { ok: false, error: started.error };
-    opened.set(projectId, started.app);
-    return { ok: true, url: `http://127.0.0.1:${config.port}` };
+    return withPortLock(config.port, async () => {
+      const started = await start(appDir, config);
+      if (!started.ok) return { ok: false, error: started.error };
+      opened.set(projectId, started.app);
+      return { ok: true, url: `http://127.0.0.1:${config.port}` };
+    });
   }
 
   // One open() at a time per project, so two clicks don't start two apps.

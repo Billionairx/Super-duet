@@ -27,6 +27,8 @@ function freePort() {
 function portOpen(port) {
   return new Promise((resolve) => {
     const sock = net.connect(port, "127.0.0.1");
+    // On Windows a refused loopback connect is retried for ~2 s; a local listener answers in ms.
+    sock.setTimeout(300, () => { sock.destroy(); resolve(false); });
     sock.on("connect", () => { sock.destroy(); resolve(true); });
     sock.on("error", () => resolve(false));
   });
@@ -219,4 +221,35 @@ test("check: stops the project's open app first instead of reporting its port as
   assert.equal((await runner.open("p1", dir)).ok, true);
   const r = await runner.check(dir);
   assert.deepEqual(r, { ok: true, testOutput: "" });
+});
+
+test("open and check at once on one app never start two copies, and each result is true", async (t) => {
+  const port = await freePort();
+  // Listens after 300 ms, so a second copy started meanwhile would crash with EADDRINUSE.
+  const server =
+    "const fs=require('fs');setTimeout(()=>require('http').createServer((q,s)=>s.end(String(process.pid)))" +
+    ".on('error',(e)=>{fs.appendFileSync('log.txt','crash '+e.code+'\\n');process.exit(1)})" +
+    ".listen(Number(process.env.PORT),'127.0.0.1',()=>fs.appendFileSync('log.txt','listen\\n')),300)";
+  const dir = makeApp(t, { server, studio: { start: `${nodeCmd} server.js`, port } });
+  const runner = makeRunner(t);
+  const [o, c] = await Promise.all([runner.open("p1", dir), runner.check(dir)]);
+  assert.equal(o.ok, true, JSON.stringify(o));
+  assert.equal(c.ok, true, JSON.stringify(c));
+  const log = fs.readFileSync(path.join(dir, "log.txt"), "utf8");
+  assert.doesNotMatch(log, /crash/, "no second copy was started on the same port");
+});
+
+test("check: an app that exited fails even if something else then answers on its port", async (t) => {
+  const port = await freePort();
+  // The start command leaves a detached server on the port, then exits with an error.
+  const server =
+    "const c=require('child_process').spawn(process.execPath,['-e'," +
+    "\"require('http').createServer().listen(Number(process.env.PORT),'127.0.0.1')\"]," +
+    "{detached:true,stdio:'ignore'});c.unref();require('fs').writeFileSync('pid.txt',String(c.pid));" +
+    "setTimeout(()=>{console.error('launcher gone');process.exit(1)},400)";
+  const dir = makeApp(t, { server, studio: { start: `${nodeCmd} server.js`, port } });
+  const r = await makeRunner(t).check(dir);
+  try { process.kill(Number(fs.readFileSync(path.join(dir, "pid.txt"), "utf8")), "SIGKILL"); } catch {}
+  assert.equal(r.ok, false);
+  assert.equal(r.error, "The app stopped right away: launcher gone");
 });

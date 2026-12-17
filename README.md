@@ -6,17 +6,39 @@ Everything runs on your own computer.
 
 ## Set up
 
-You need Node.js 22 or newer.
+You need **Node.js 22 or newer** (https://nodejs.org, the LTS version is fine) and **Git**
+(https://git-scm.com). On Windows, the Git installer also gives you Git Bash.
+
+Download the code and install its packages:
+
+```bash
+git clone https://github.com/Billionairx/Super-duet.git
+```
+
+```bash
+cd Super-duet
+```
 
 ```bash
 npm install
 ```
 
+Make your settings file from the example.
+
+On Mac or Linux:
+
 ```bash
 cp .env.example .env
 ```
 
-Then give Duet access to both models:
+On Windows (Command Prompt or PowerShell):
+
+```bash
+copy .env.example .env
+```
+
+Open `.env` in any text editor (on Windows, `notepad .env` works) and give Duet access to
+both models:
 
 - **Claude:** run `ant auth login` once (signs in through your browser, no key to copy),
   or put an Anthropic API key in `ANTHROPIC_API_KEY` in `.env`.
@@ -29,16 +51,33 @@ Claude's defaults ($4 in / $20 out for `claude-opus-5-5`) are current as of Dece
 
 ## Run it
 
+These commands are the same on Windows, Mac and Linux.
+
 ```bash
 npm start
 ```
 
-Open http://127.0.0.1:3000.
+Open http://127.0.0.1:3000. Press Ctrl+C in the terminal to stop Duet.
 
 To try it without keys or cost, use the stand-in models:
 
 ```bash
 npm run dev
+```
+
+You can also turn the stand-in models on with `MOCK=1` in `.env` (set it back to `MOCK=0`
+for real runs).
+
+To get the latest version later, run `git pull` and then `npm install` in the `Super-duet`
+folder.
+
+### Windows: "running scripts is disabled on this system"
+
+If PowerShell shows this error when you type `npm`, its script policy is blocking npm.
+Either use **Command Prompt** instead, or allow scripts for your account once:
+
+```bash
+Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
 ```
 
 ## How a run works

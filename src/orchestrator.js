@@ -22,6 +22,7 @@ export async function runCollaboration({
   let final = null;
 
   const finish = (status, extra = {}) => {
+    gatherNotes(); // record notes that arrived too late for any turn
     const result = { status, final, turns, notes, totalUsd: round2(totalUsd), ...extra };
     emit({ type: "done", ...result });
     return result;
@@ -50,7 +51,9 @@ export async function runCollaboration({
       user,
       signal,
       onDelta: (chunk) => emit({ type: "delta", index, text: chunk }),
+      onReset: () => emit({ type: "reset", index }),
     });
+    if (!text || !text.trim()) throw new Error(`${provider.label} returned no text.`);
     const costUsd = round2(turnCostUsd(usage, prices[provider.id]));
     totalUsd += costUsd;
     const turn = { round, role, model: provider.id, text, usage, costUsd };

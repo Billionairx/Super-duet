@@ -132,6 +132,7 @@ function renderDone(event) {
       while (noteIdx < notes.length && notes[noteIdx].afterTurn <= index) addNote(notes[noteIdx++].text);
       finishTurn(addTurn({ index, ...t }), t);
     });
+    while (noteIdx < notes.length) addNote(notes[noteIdx++].text);
   }
   const [label, cls] = STATUS[event.status] || [event.status, ""];
   let statusText = event.status === "error" && event.error ? `${label}: ${event.error}` : label;
@@ -165,6 +166,10 @@ function watch(id) {
         break;
       case "delta":
         turnEls[event.index]?.body.append(event.text);
+        break;
+      case "reset":
+        // Another model took over mid-reply; clear the declined partial text.
+        if (turnEls[event.index]) turnEls[event.index].body.textContent = "";
         break;
       case "turn_end": {
         const el = turnEls[event.index];

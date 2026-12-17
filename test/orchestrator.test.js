@@ -100,3 +100,38 @@ test("aborting stops the run", async () => {
   assert.equal(r.turns.length, 1);
   assert.equal(r.final, "Draft 1 for the task.");
 });
+
+test("an empty reply ends the run with an error", async () => {
+  const { args } = setup({ claude: { replies: ["   "] } });
+  const r = await runCollaboration(args);
+  assert.equal(r.status, "error");
+  assert.match(r.error, /no text/);
+  assert.equal(r.final, null);
+});
+
+test("a provider reset is passed on as a reset event", async () => {
+  const resetting = {
+    id: "claude",
+    label: "Claude",
+    async streamTurn({ onDelta, onReset }) {
+      onDelta("junk");
+      onReset();
+      onDelta("Clean draft");
+      return { text: "Clean draft", usage: { inputTokens: 1, outputTokens: 1 } };
+    },
+  };
+  const { args, events } = setup({ args: { maxRounds: 1 } });
+  args.providers = { ...args.providers, claude: resetting };
+  await runCollaboration(args);
+  const kinds = events.filter((e) => e.index === 0 && ["delta", "reset"].includes(e.type)).map((e) => e.type);
+  assert.deepEqual(kinds, ["delta", "reset", "delta"]);
+});
+
+test("a note that arrives after the last turn is still recorded", async () => {
+  let calls = 0;
+  const { args, events } = setup({ args: { takeNotes: () => (++calls === 5 ? ["Too late"] : []) } });
+  const r = await runCollaboration(args);
+  assert.equal(r.status, "approved");
+  assert.deepEqual(r.notes, [{ afterTurn: 4, text: "Too late" }]);
+  assert.equal(events.at(-2).type, "note");
+});

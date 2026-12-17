@@ -35,7 +35,11 @@ test("mock failOn rejects on that call", async () => {
   await assert.rejects(p.streamTurn({ ...DRAFT, onDelta() {} }), /Mock failure/);
 });
 
-function fakeAnthropic({ stopReason = "end_turn" } = {}) {
+function fakeAnthropic({
+  stopReason = "end_turn",
+  events: customEvents,
+  content = [{ type: "text", text: "hi" }],
+} = {}) {
   const captured = {};
   const client = {
     beta: {
@@ -43,14 +47,14 @@ function fakeAnthropic({ stopReason = "end_turn" } = {}) {
         stream(params, options) {
           captured.params = params;
           captured.options = options;
-          const events = [
+          const events = customEvents ?? [
             { type: "content_block_delta", delta: { type: "text_delta", text: "h" } },
             { type: "content_block_delta", delta: { type: "text_delta", text: "i" } },
           ];
           return {
             async *[Symbol.asyncIterator]() { yield* events; },
             async finalMessage() {
-              return { stop_reason: stopReason, content: [{ type: "text", text: "hi" }], usage: { input_tokens: 5, output_tokens: 2 } };
+              return { stop_reason: stopReason, content, usage: { input_tokens: 5, output_tokens: 2 } };
             },
           };
         },
@@ -127,4 +131,68 @@ test("createProviders gives mocks in mock mode", () => {
   assert.equal(ps.claude.id, "claude");
   assert.equal(ps.openai.id, "openai");
   assert.equal(ps.claude.isMock, true);
+});
+
+test("Claude provider keeps only the fallback model's text after a mid-reply fallback", async () => {
+  const delta = (text) => ({ type: "content_block_delta", delta: { type: "text_delta", text } });
+  const { client } = fakeAnthropic({
+    events: [
+      { type: "content_block_start", content_block: { type: "text", text: "" } },
+      delta("VERDICT: APPROVED\nhalf"),
+      { type: "content_block_start", content_block: { type: "fallback" } },
+      { type: "content_block_start", content_block: { type: "text", text: "" } },
+      delta("VERDICT: REVISE\nfix x"),
+    ],
+    content: [
+      { type: "text", text: "VERDICT: APPROVED\nhalf" },
+      { type: "fallback", from: { model: "a" }, to: { model: "b" } },
+      { type: "text", text: "VERDICT: REVISE\nfix x" },
+    ],
+  });
+  const p = createClaudeProvider({ client, model: "m" });
+  let resets = 0;
+  let shown = "";
+  const r = await p.streamTurn({
+    system: "S", user: "U",
+    onDelta: (t) => { shown += t; },
+    onReset: () => { resets += 1; shown = ""; },
+  });
+  assert.equal(r.text, "VERDICT: REVISE\nfix x");
+  assert.equal(resets, 1);
+  assert.equal(shown, "VERDICT: REVISE\nfix x");
+});
+
+test("Claude provider treats a cut-off reply as an error", async () => {
+  const { client } = fakeAnthropic({ stopReason: "max_tokens" });
+  const p = createClaudeProvider({ client, model: "m" });
+  await assert.rejects(p.streamTurn({ system: "S", user: "U", onDelta() {} }), /cut off/);
+});
+
+function fakeOpenAI(events) {
+  return {
+    responses: {
+      async create() {
+        return (async function* () { yield* events; })();
+      },
+    },
+  };
+}
+
+test("OpenAI provider turns a refusal into an error", async () => {
+  const client = fakeOpenAI([
+    { type: "response.refusal.delta", delta: "I can't help " },
+    { type: "response.refusal.delta", delta: "with that." },
+    { type: "response.completed", response: { usage: { input_tokens: 7, output_tokens: 3 } } },
+  ]);
+  const p = createOpenAIProvider({ client, model: "m" });
+  await assert.rejects(p.streamTurn({ system: "S", user: "U", onDelta() {} }), /declined.*I can't help with that\./);
+});
+
+test("OpenAI provider treats an incomplete reply as an error", async () => {
+  const client = fakeOpenAI([
+    { type: "response.output_text.delta", delta: "half" },
+    { type: "response.incomplete", response: { incomplete_details: { reason: "max_output_tokens" }, usage: { input_tokens: 1, output_tokens: 1 } } },
+  ]);
+  const p = createOpenAIProvider({ client, model: "m" });
+  await assert.rejects(p.streamTurn({ system: "S", user: "U", onDelta() {} }), /cut off/);
 });

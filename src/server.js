@@ -12,6 +12,14 @@ const MAX_NOTE_CHARS = 5_000;
 
 export function createApp({ config, makeProviders = () => createProviders(config) }) {
   const app = express();
+
+  // Only answer requests addressed to this computer, so other websites can't reach
+  // the API through DNS rebinding (and start paid runs or read past ones).
+  app.use((req, res, next) => {
+    const host = (req.headers.host || "").replace(/:\d+$/, "").toLowerCase();
+    if (host === "127.0.0.1" || host === "localhost" || host === "[::1]") return next();
+    res.status(403).json({ error: "Duet only accepts requests from this computer." });
+  });
   app.use(express.json({ limit: "1mb" }));
 
   // id -> { events, listeners, pendingNotes, controller }

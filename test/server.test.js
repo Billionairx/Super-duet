@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import http from "node:http";
 import { createApp } from "../src/server.js";
 import { loadConfig } from "../src/config.js";
 import { createMockProvider } from "../src/providers/mock.js";
@@ -154,4 +155,21 @@ test("API keys never appear in responses or saved runs", async () => {
     assert.ok(!text.includes("sk-ant-secret"));
     assert.ok(!text.includes("sk-oai-secret"));
   }
+});
+
+test("requests from other websites' host names are refused", async () => {
+  const { base } = await start();
+  const { port } = new URL(base);
+  const status = (host) =>
+    new Promise((resolve, reject) => {
+      const req = http.request({ host: "127.0.0.1", port, path: "/api/runs", method: "GET", headers: { host } }, (res) => {
+        res.resume();
+        resolve(res.statusCode);
+      });
+      req.on("error", reject);
+      req.end();
+    });
+  assert.equal(await status("evil.example:" + port), 403);
+  assert.equal(await status("127.0.0.1:" + port), 200);
+  assert.equal(await status("localhost:" + port), 200);
 });

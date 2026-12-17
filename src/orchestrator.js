@@ -3,6 +3,9 @@ import { turnCostUsd } from "./cost.js";
 
 const round2 = (n) => Math.round(n * 1e6) / 1e6;
 
+// Provider error text can quote part of an API key (e.g. "sk-proj-****abcd"); hide it.
+export const hideKeys = (text) => String(text).replace(/sk-[A-Za-z0-9_\-*.…]+/g, "[key hidden]");
+
 export async function runCollaboration({
   task,
   lead,
@@ -84,6 +87,6 @@ export async function runCollaboration({
     return finish("max_rounds");
   } catch (err) {
     if (signal?.aborted) return finish("stopped");
-    return finish("error", { error: err?.message || String(err) });
+    return finish("error", { error: hideKeys(err?.message || err) });
   }
 }

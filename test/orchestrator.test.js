@@ -135,3 +135,20 @@ test("a note that arrives after the last turn is still recorded", async () => {
   assert.deepEqual(r.notes, [{ afterTurn: 4, text: "Too late" }]);
   assert.equal(events.at(-2).type, "note");
 });
+
+test("error messages never carry API key fragments", async () => {
+  const leaky = {
+    id: "openai",
+    label: "ChatGPT",
+    async streamTurn() {
+      throw new Error("Incorrect API key provided: sk-proj-****abcd. You can find your key at platform.openai.com.");
+    },
+  };
+  const { args } = setup({ args: { lead: "openai" } });
+  args.providers = { ...args.providers, openai: leaky };
+  const r = await runCollaboration(args);
+  assert.equal(r.status, "error");
+  assert.ok(!r.error.includes("sk-"), r.error);
+  assert.ok(!r.error.includes("abcd"), r.error);
+  assert.match(r.error, /\[key hidden\]/);
+});

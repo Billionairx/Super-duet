@@ -196,3 +196,25 @@ test("OpenAI provider treats an incomplete reply as an error", async () => {
   const p = createOpenAIProvider({ client, model: "m" });
   await assert.rejects(p.streamTurn({ system: "S", user: "U", onDelta() {} }), /cut off/);
 });
+
+test("a rejected Claude key gives a fixed, key-free message", async () => {
+  const err = Object.assign(new Error("401 invalid x-api-key sk-ant-****wxyz"), { status: 401 });
+  const client = { beta: { messages: { stream() { throw err; } } } };
+  const p = createClaudeProvider({ client, model: "m" });
+  await assert.rejects(p.streamTurn({ system: "S", user: "U", onDelta() {} }), (e) => {
+    assert.match(e.message, /Claude rejected the credentials/);
+    assert.ok(!e.message.includes("sk-"));
+    return true;
+  });
+});
+
+test("a rejected OpenAI key gives a fixed, key-free message", async () => {
+  const err = Object.assign(new Error("401 Incorrect API key provided: sk-proj-****abcd"), { status: 401 });
+  const client = { responses: { async create() { throw err; } } };
+  const p = createOpenAIProvider({ client, model: "m" });
+  await assert.rejects(p.streamTurn({ system: "S", user: "U", onDelta() {} }), (e) => {
+    assert.match(e.message, /ChatGPT rejected the API key/);
+    assert.ok(!e.message.includes("sk-"));
+    return true;
+  });
+});

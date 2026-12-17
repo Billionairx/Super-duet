@@ -173,3 +173,17 @@ test("requests from other websites' host names are refused", async () => {
   assert.equal(await status("127.0.0.1:" + port), 200);
   assert.equal(await status("localhost:" + port), 200);
 });
+
+test("an unexpected failure starting a run ends it with an error instead of crashing", async () => {
+  const { base } = await start({
+    makeProviders: () => {
+      throw new Error("boom");
+    },
+  });
+  const { id } = await (await post(`${base}/api/runs`, { task: "T" })).json();
+  const events = await readEvents(`${base}/api/runs/${id}/events`);
+  assert.equal(events.at(-1).type, "done");
+  assert.equal(events.at(-1).status, "error");
+  assert.match(events.at(-1).error, /boom/);
+  assert.equal((await fetch(`${base}/api/config`)).status, 200);
+});

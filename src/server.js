@@ -3,7 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { publicConfig } from "./config.js";
 import { createProviders } from "./providers/index.js";
-import { runCollaboration } from "./orchestrator.js";
+import { runCollaboration, hideKeys } from "./orchestrator.js";
 import { newRunId, saveRun, listRuns, getRun } from "./runStore.js";
 
 const publicDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "public");
@@ -57,7 +57,9 @@ export function createApp({ config, makeProviders = () => createProviders(config
     live.set(id, run);
 
     (async () => {
-      const result = await runCollaboration({
+      let result;
+      try {
+        result = await runCollaboration({
         task: text,
         lead,
         maxRounds: rounds,
@@ -68,7 +70,11 @@ export function createApp({ config, makeProviders = () => createProviders(config
         takeNotes: () => run.pendingNotes.splice(0),
         // The `done` event is sent after the run is saved, below.
         emit: (event) => { if (event.type !== "done") broadcast(run, event); },
-      });
+        });
+      } catch (err) {
+        // Anything outside the orchestrator's own error handling (e.g. building the providers).
+        result = { status: "error", final: null, turns: [], notes: [], totalUsd: 0, error: hideKeys(err?.message || err) };
+      }
       try {
         await saveRun(config.runsDir, {
           id,
@@ -85,7 +91,10 @@ export function createApp({ config, makeProviders = () => createProviders(config
       broadcast(run, { type: "done", ...result });
       for (const res of run.listeners) res.end();
       live.delete(id);
-    })();
+    })().catch((err) => {
+      console.error(`Run ${id} failed unexpectedly: ${hideKeys(err?.message || err)}`);
+      live.delete(id);
+    });
 
     res.status(201).json({ id });
   });

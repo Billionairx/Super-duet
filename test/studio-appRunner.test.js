@@ -263,7 +263,9 @@ test("check: an app that exited fails even if something else then answers on its
   const server =
     "const c=require('child_process').spawn(process.execPath,['-e'," +
     "\"require('http').createServer().listen(Number(process.env.PORT),'127.0.0.1')\"]," +
-    "{detached:true,stdio:'ignore'});c.unref();require('fs').writeFileSync('pid.txt',String(c.pid));" +
+    "{detached:true,stdio:'ignore',cwd:require('os').tmpdir()});c.unref();" +
+    // The server runs outside the app folder: on Windows a process's working folder can't be deleted.
+    "require('fs').writeFileSync('pid.txt',String(c.pid));" +
     "setTimeout(()=>{console.error('launcher gone');process.exit(1)},400)";
   const dir = makeApp(t, { server, studio: { start: `${nodeCmd} server.js`, port } });
   const r = await makeRunner(t).check(dir);

@@ -45,6 +45,7 @@ function freshState(request, kind) {
     openIssues: null,
     plan: null,
     testOutput: null,
+    pendingAnswer: null,
   };
 }
 
@@ -59,10 +60,12 @@ export function createRunner({ store, git, engines, appRunner, maxReviews = 3 })
 
   function emit(id, message) {
     for (const fn of listeners.get(id) ?? []) {
+      // A broken listener, sync or async, must not break the run.
       try {
-        fn(message);
+        const result = fn(message);
+        if (typeof result?.then === "function") result.then(undefined, () => {});
       } catch {
-        // a broken listener must not break the run
+        // ignored, as above
       }
     }
   }
@@ -85,7 +88,7 @@ export function createRunner({ store, git, engines, appRunner, maxReviews = 3 })
   }
 
   // Runs one phase after another until the run halts, and returns the status it halts with.
-  async function drive(id, signal, answer) {
+  async function drive(id, signal) {
     const { appDir } = store.paths(id);
     if (!fs.existsSync(path.join(appDir, ".git"))) git.initRepo(appDir);
 
@@ -133,7 +136,7 @@ export function createRunner({ store, git, engines, appRunner, maxReviews = 3 })
       const withCommit = commit ? { commit } : {};
       const question = parseQuestion(result.text);
       if (question) {
-        save({ pendingQuestion: question });
+        save({ pendingQuestion: question, pendingAnswer: null });
         log(id, { step: "question", who: "claude", status: "done", summary: clip(question, 300), detail: result.text, ...withCommit });
         return { halt: "needs_you" };
       }
@@ -188,10 +191,11 @@ export function createRunner({ store, git, engines, appRunner, maxReviews = 3 })
           save({ phase: "review", round: state.round + 1, checkRetries: 0, testOutput });
           return null;
         }
-        log(id, { step: "check", who: "studio", status: "failed", summary: result.error, ...detail });
+        const error = result.error || "The app check failed.";
+        log(id, { step: "check", who: "studio", status: "failed", summary: error, ...detail });
         if (state.checkRetries >= 1) return "needs_you";
         onActivity("Claude is fixing the app's start");
-        const step = await claudeStep("fix", startFixPrompt({ error: result.error, answer: ownerAnswer }));
+        const step = await claudeStep("fix", startFixPrompt({ error, answer: ownerAnswer }));
         if (step.halt) return step.halt;
         // Counted only once the fix is in, so an interrupted fix gets its try again on resume.
         save({ checkRetries: state.checkRetries + 1 });
@@ -239,18 +243,22 @@ export function createRunner({ store, git, engines, appRunner, maxReviews = 3 })
         log(id, { step, who, status: "failed", summary: "Stopped." });
         return "stopped";
       }
-      // The owner's answer goes only to the phase that asked.
-      const ownerAnswer = answer;
-      answer = undefined;
+      // The owner's answer stays in state until the phase that asked moves on or asks again,
+      // so a limit, a stop or a restart mid-phase doesn't lose it. The question goes with it,
+      // because the plan step starts a new Claude session that never saw it.
+      const pending = state.pendingAnswer;
+      const ownerAnswer = pending ? `Your question: ${pending.question}\n\nThe owner's answer: ${pending.text}` : undefined;
       const halted = await phases[state.phase](ownerAnswer);
       if (halted) return halted;
+      if (state.pendingAnswer) save({ pendingAnswer: null });
     }
   }
 
-  async function settle(id, signal, answer) {
+  // Never rejects: start() and the rest may be fired and forgotten.
+  async function settle(id, signal) {
     let status;
     try {
-      status = await drive(id, signal, answer);
+      status = await drive(id, signal);
     } catch (err) {
       status = "failed";
       try {
@@ -261,12 +269,17 @@ export function createRunner({ store, git, engines, appRunner, maxReviews = 3 })
     } finally {
       runs.delete(id);
     }
-    setStatus(id, status);
+    try {
+      setStatus(id, status);
+    } catch {
+      // The disk still says running, which recover() turns into stopped at the next start.
+      emit(id, { type: "status", status });
+    }
     return status;
   }
 
   // Marks the project as running (before `prepare`, so a second call sees it busy), then runs it.
-  function launch(id, prepare, answer) {
+  function launch(id, prepare) {
     const run = { controller: new AbortController(), promise: null };
     runs.set(id, run);
     try {
@@ -276,7 +289,7 @@ export function createRunner({ store, git, engines, appRunner, maxReviews = 3 })
       runs.delete(id);
       throw err;
     }
-    run.promise = settle(id, run.controller.signal, answer);
+    run.promise = settle(id, run.controller.signal);
     return run.promise;
   }
 
@@ -300,14 +313,10 @@ export function createRunner({ store, git, engines, appRunner, maxReviews = 3 })
     const state = store.loadState(id);
     if (p.status !== "needs_you" || !state?.pendingQuestion) throw notAllowed();
     if (typeof text !== "string" || !text.trim()) throw notAllowed();
-    return launch(
-      id,
-      () => {
-        log(id, { step: "answer", who: "you", status: "done", summary: clip(text, 120), detail: text });
-        store.saveState(id, { ...state, pendingQuestion: null });
-      },
-      text
-    );
+    return launch(id, () => {
+      log(id, { step: "answer", who: "you", status: "done", summary: clip(text, 120), detail: text });
+      store.saveState(id, { ...state, pendingQuestion: null, pendingAnswer: { question: state.pendingQuestion, text } });
+    });
   }
 
   async function resume(id) {
@@ -337,7 +346,12 @@ export function createRunner({ store, git, engines, appRunner, maxReviews = 3 })
   // At startup: a run that was mid-step when Studio closed is shown as stopped.
   function recover() {
     for (const p of store.listProjects()) {
-      if (p.status === "running" && !runs.has(p.id)) setStatus(p.id, "stopped");
+      if (p.status !== "running" || runs.has(p.id)) continue;
+      try {
+        setStatus(p.id, "stopped");
+      } catch {
+        // one unreadable project must not keep the others from recovering
+      }
     }
   }
 

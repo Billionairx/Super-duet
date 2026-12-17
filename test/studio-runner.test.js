@@ -54,14 +54,15 @@ function noting(claude) {
   };
 }
 
-function setup(t, { engines, appRunner, maxReviews = 3, request = "Build a todo app" } = {}) {
+// `storeWrap` and `gitImpl` let a test make the runner's store or git calls fail; the test itself reads the real store.
+function setup(t, { engines, appRunner, maxReviews = 3, request = "Build a todo app", storeWrap = (s) => s, gitImpl = git } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "studio-runner-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
   const store = createStore(root);
   const fakes = createFakeEngines();
   const e = { claude: noting(fakes.claude), codex: fakes.codex, ...engines };
   const ar = appRunner ?? stubAppRunner();
-  const runner = createRunner({ store, git, engines: e, appRunner: ar, maxReviews });
+  const runner = createRunner({ store: storeWrap(store), git: gitImpl, engines: e, appRunner: ar, maxReviews });
   const project = store.createProject(request);
   const messages = [];
   runner.subscribe(project.id, (m) => messages.push(m));
@@ -389,4 +390,139 @@ test("unknown projects are refused", async (t) => {
   const { runner } = setup(t);
   await assert.rejects(runner.start("nope-1234", "x", "new"), /Unknown project/);
   await assert.rejects(runner.resume("nope-1234"), /Unknown project/);
+});
+
+// Claude asks "Which colour?" on its first build; `onAnswered(opts, n)` decides what the build with the answer returns.
+function asksColour(claude, onAnswered = () => null) {
+  let answered = 0;
+  return wrap(claude, {
+    script: (opts) => {
+      if (!opts.prompt.includes(BUILD)) return null;
+      if (!opts.prompt.includes("Blue")) {
+        return { ok: true, text: "QUESTION FOR YOU: Which colour?\nSUMMARY: Asked about colour.", sessionId: "s1" };
+      }
+      return onAnswered(opts, answered++);
+    },
+  });
+}
+
+test("answer survives an interrupted phase: a limit on the answered build, then resume", async (t) => {
+  const fakes = createFakeEngines();
+  const claude = asksColour(noting(fakes.claude), (_opts, n) =>
+    n === 0 ? { ok: false, kind: "limit", message: "Try again at 3pm." } : null
+  );
+  const { store, runner, id } = setup(t, { engines: { claude } });
+  assert.equal(await runner.start(id, "Build a todo app", "new"), "needs_you");
+  assert.equal(await runner.answer(id, "Blue"), "paused");
+  await assert.rejects(runner.answer(id, "Blue"), /not allowed/);
+
+  assert.equal(await runner.resume(id), "done");
+  const builds = claude.prompts.filter((p) => p.includes(BUILD));
+  assert.equal(builds.length, 3);
+  assert.ok(builds[2].includes("Blue"), "the resumed build still carries the answer");
+  assert.ok(builds[2].includes("Which colour?"), "and the question it answers");
+  assert.ok(!claude.prompts.at(-1).includes("Blue"), "the answer is dropped once its phase moved on");
+  assert.equal(store.loadState(id).pendingAnswer, null);
+});
+
+test("answer survives a Studio restart mid-build: recover and resume on a new runner", async (t) => {
+  const fakes = createFakeEngines();
+  // The answered build never returns: Studio "closes" while Claude works on it.
+  const claude = asksColour(noting(fakes.claude), () => new Promise(() => {}));
+  const { store, id } = setup(t, { engines: { claude } });
+  const first = createRunner({ store, git, engines: { claude, codex: fakes.codex }, appRunner: stubAppRunner() });
+  assert.equal(await first.start(id, "Build a todo app", "new"), "needs_you");
+  void first.answer(id, "Blue");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(store.getProject(id).status, "running");
+
+  const again = createFakeEngines();
+  const claude2 = wrap(noting(again.claude));
+  const second = createRunner({ store, git, engines: { claude: claude2, codex: again.codex }, appRunner: stubAppRunner() });
+  second.recover();
+  assert.equal(store.getProject(id).status, "stopped");
+  assert.equal(await second.resume(id), "done");
+  assert.ok(claude2.prompts[0].includes(BUILD));
+  assert.ok(claude2.prompts[0].includes("Blue"));
+});
+
+test("an answer to a plan question carries the question into the new plan session", async (t) => {
+  const fakes = createFakeEngines();
+  const claude = wrap(noting(fakes.claude), {
+    script: (opts, n) =>
+      n === 0 ? { ok: true, text: "QUESTION FOR YOU: Cards or a list?\nSUMMARY: Asked about layout.", sessionId: "s0" } : null,
+  });
+  const { runner, id } = setup(t, { engines: { claude } });
+  assert.equal(await runner.start(id, "Build a todo app", "new"), "needs_you");
+  assert.equal(await runner.answer(id, "Cards."), "done");
+  assert.ok(claude.prompts[1].includes("Cards or a list?"));
+  assert.ok(claude.prompts[1].includes("Cards."));
+});
+
+test("a failing git call ends the run failed with a Studio note, and the promise resolves", async (t) => {
+  const gitImpl = { ...git, commitAll: () => { throw new Error("disk full"); } };
+  const { store, runner, id, messages } = setup(t, { gitImpl });
+  assert.equal(await runner.start(id, "Build a todo app", "new"), "failed");
+  assert.equal(store.getProject(id).status, "failed");
+  const last = store.readTimeline(id).at(-1);
+  assert.deepEqual([last.step, last.who, last.status], ["note", "studio", "failed"]);
+  assert.match(last.summary, /disk full/);
+  assert.deepEqual(statuses(messages), ["running", "failed"]);
+  assert.equal(runner.isRunning(id), false);
+});
+
+test("a failing final status write still resolves the run and tells subscribers", async (t) => {
+  const storeWrap = (s) => ({
+    ...s,
+    setStatus: (id, status) => {
+      if (status === "done") throw new Error("disk full");
+      s.setStatus(id, status);
+    },
+  });
+  const { runner, id, messages } = setup(t, { storeWrap });
+  assert.equal(await runner.start(id, "Build a todo app", "new"), "done");
+  assert.deepEqual(statuses(messages), ["running", "done"]);
+  assert.equal(runner.isRunning(id), false);
+});
+
+test("subscribers that throw or reject don't break the run", async (t) => {
+  const rejections = [];
+  const onRejection = (reason) => rejections.push(reason);
+  process.on("unhandledRejection", onRejection);
+  t.after(() => process.off("unhandledRejection", onRejection));
+
+  const { runner, id } = setup(t);
+  runner.subscribe(id, () => { throw new Error("sync boom"); });
+  runner.subscribe(id, async () => { throw new Error("async boom"); });
+  assert.equal(await runner.start(id, "Build a todo app", "new"), "done");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(rejections, []);
+});
+
+test("recover carries on past a project it can't update", async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "studio-runner-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
+  const store = createStore(root);
+  const a = store.createProject("App A");
+  const b = store.createProject("App B");
+  const broken = {
+    ...store,
+    setStatus: (id, status) => {
+      if (id === a.id) throw new Error("locked");
+      store.setStatus(id, status);
+    },
+  };
+  const runner = createRunner({ store: broken, git, engines: createFakeEngines(), appRunner: stubAppRunner() });
+  runner.recover();
+  assert.equal(store.getProject(a.id).status, "running");
+  assert.equal(store.getProject(b.id).status, "stopped");
+});
+
+test("a failed check without an error message still says what happened", async (t) => {
+  const appRunner = stubAppRunner([{ ok: false, testOutput: "" }]);
+  const { store, runner, id } = setup(t, { appRunner });
+  assert.equal(await runner.start(id, "Build a todo app", "new"), "needs_you");
+  const last = store.readTimeline(id).at(-1);
+  assert.equal(last.step, "check");
+  assert.equal(last.summary, "The app check failed.");
 });

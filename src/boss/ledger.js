@@ -3,9 +3,18 @@ import path from "node:path";
 
 const fresh = (title = "") => ({ title, spentUsd: 0, calls: 0, startedAt: new Date().toISOString() });
 
+// Write to a temp file in the same folder, then rename it into place,
+// so a crash mid-write can never leave a half-written ledger.
 function write(file, ledger) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, JSON.stringify(ledger, null, 2));
+  const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(ledger, null, 2));
+    fs.renameSync(tmp, file);
+  } catch (e) {
+    fs.rmSync(tmp, { force: true });
+    throw e;
+  }
   return ledger;
 }
 

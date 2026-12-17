@@ -42,3 +42,30 @@ test("startJob resets spend and keeps the title", () => {
   assert.equal(l.title, "Essay");
   assert.equal(readLedger(f).title, "Essay");
 });
+
+test("a write that dies half-way leaves the old ledger intact", () => {
+  const dir = tmp();
+  const f = path.join(dir, "job.json");
+  recordCall(f, 0.5);
+  const realWrite = fs.writeFileSync;
+  fs.writeFileSync = (file, data, ...rest) => {
+    realWrite(file, String(data).slice(0, 10), ...rest); // half-written, then the process "crashes"
+    throw new Error("crash");
+  };
+  try {
+    assert.throws(() => recordCall(f, 0.25), /crash/);
+  } finally {
+    fs.writeFileSync = realWrite;
+  }
+  const l = readLedger(f);
+  assert.ok(Math.abs(l.spentUsd - 0.5) < 1e-9);
+  assert.equal(l.calls, 1);
+});
+
+test("ledger writes leave no temp files behind", () => {
+  const dir = tmp();
+  const f = path.join(dir, "job.json");
+  startJob(f, "x");
+  recordCall(f, 0.1);
+  assert.deepEqual(fs.readdirSync(dir), ["job.json"]);
+});

@@ -135,12 +135,22 @@ the job's total cost.
 
 ### Spend cap
 
-The same `SPEND_CAP_USD` setting (default $1.00) limits each job. When it's reached, Claude
+The same `SPEND_CAP_USD` setting (default $1.00) limits each job. It's checked before each
+call to ChatGPT starts, so a single call can take the job slightly over the cap. Every call
+counts, even one whose reply was cut off or failed part-way. When the cap is reached, Claude
 stops and asks you. Starting a new job resets the count.
+
+To raise the cap:
+
+- **On your computer:** set `SPEND_CAP_USD=2` (for example) in `.env`.
+- **In a Claude cloud session:** add `SPEND_CAP_USD` as an environment variable in your
+  Claude environment's settings. Or, once you say yes, Claude can run a single command with
+  `SPEND_CAP_USD=2` in front of it.
 
 ### Try it without a key
 
-Add `--mock` to any command to use a fake ChatGPT. No key, no cost:
+Add `--mock` to any command to use a fake ChatGPT. No key, no cost. Its replies are
+made-up stand-in text, and its spend is pretend and kept separate from your real spend:
 
 ```bash
 node bin/ask-chatgpt.js --mock new "Try it out"

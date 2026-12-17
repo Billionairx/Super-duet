@@ -24,6 +24,9 @@ Add `--mock` anywhere to use a fake ChatGPT with no key and no cost, for trying 
    The quotes around `'EOF'` matter: they stop the shell from running anything inside the prompt.
    For a long prompt, write it to a file and use `--file path` instead.
    Add `--role review` when ChatGPT is reviewing (the default role is `draft`).
+   Run every `ask` with a long Bash timeout (600000 ms). The default 2 minutes can kill a
+   paid call before its cost is recorded.
+   For a long piece of work, ask ChatGPT for it section by section rather than in one huge reply.
 4. **Show your work in chat.** For every call, show: what you asked (one or two lines),
    ChatGPT's reply (quoted, or summarised if long), and what you keep, change or overrule, with reasons.
 5. **Get a review.** Have ChatGPT review your own draft at least once with `--role review`,
@@ -37,8 +40,15 @@ Add `--mock` anywhere to use a fake ChatGPT with no key and no cost, for trying 
 - **One call at a time.** Never run ChatGPT calls in parallel. The spend ledger
   (`runs/boss-job.json`) isn't safe for simultaneous writes, and the cap check could be passed twice.
 - **Exit code 3** means the spending cap is reached (`SPEND_CAP_USD`, default $1.00).
-  Stop and ask the user whether to raise it or start a new job.
+  Stop and ask the user whether to raise it or start a new job. To raise it:
+  on their computer, set `SPEND_CAP_USD=2` (for example) in `.env`; in a Claude cloud
+  session, add `SPEND_CAP_USD` as an environment variable in the environment's settings,
+  or, once the user says yes, run the one command with `SPEND_CAP_USD=2` in front of it
+  (for example `SPEND_CAP_USD=2 node bin/ask-chatgpt.js ask <<'EOF'`).
 - **Exit code 1 with "ChatGPT rejected the API key…"**: tell the user how to add the key.
   See "Claude as the boss (only an OpenAI key)" in README.md.
+- **Any other exit code 1** (reply cut off, request declined, network error, missing
+  `--file`, no text returned): show the error to the user. Don't retry the same prompt more
+  than once. If the reply was cut off, ask for a smaller piece instead.
 - **Exit code 2** means a usage problem (empty prompt, unknown role). Fix the command and retry.
 - **Never print, echo or write `OPENAI_API_KEY`.**

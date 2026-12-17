@@ -218,3 +218,52 @@ test("a rejected OpenAI key gives a fixed, key-free message", async () => {
     return true;
   });
 });
+
+test("OpenAI provider's cut-off error carries the usage so far", async () => {
+  const client = fakeOpenAI([
+    { type: "response.output_text.delta", delta: "half" },
+    { type: "response.incomplete", response: { usage: { input_tokens: 1000, output_tokens: 500 } } },
+  ]);
+  const p = createOpenAIProvider({ client, model: "m" });
+  await assert.rejects(p.streamTurn({ system: "S", user: "U", onDelta() {} }), (e) => {
+    assert.match(e.message, /cut off/);
+    assert.deepEqual(e.usage, { inputTokens: 1000, outputTokens: 500 });
+    return true;
+  });
+});
+
+test("OpenAI provider's refusal error carries the usage", async () => {
+  const client = fakeOpenAI([
+    { type: "response.refusal.delta", delta: "No." },
+    { type: "response.completed", response: { usage: { input_tokens: 7, output_tokens: 3 } } },
+  ]);
+  const p = createOpenAIProvider({ client, model: "m" });
+  await assert.rejects(p.streamTurn({ system: "S", user: "U", onDelta() {} }), (e) => {
+    assert.match(e.message, /declined/);
+    assert.deepEqual(e.usage, { inputTokens: 7, outputTokens: 3 });
+    return true;
+  });
+});
+
+test("OpenAI provider's failed error keeps its message and carries the usage", async () => {
+  const client = fakeOpenAI([
+    { type: "response.output_text.delta", delta: "part" },
+    { type: "response.failed", response: { error: { message: "Server broke" }, usage: { input_tokens: 20, output_tokens: 5 } } },
+  ]);
+  const p = createOpenAIProvider({ client, model: "m" });
+  await assert.rejects(p.streamTurn({ system: "S", user: "U", onDelta() {} }), (e) => {
+    assert.equal(e.message, "Server broke");
+    assert.deepEqual(e.usage, { inputTokens: 20, outputTokens: 5 });
+    return true;
+  });
+});
+
+test("OpenAI provider's failed error without usage keeps the default message", async () => {
+  const client = fakeOpenAI([{ type: "response.failed", response: {} }]);
+  const p = createOpenAIProvider({ client, model: "m" });
+  await assert.rejects(p.streamTurn({ system: "S", user: "U", onDelta() {} }), (e) => {
+    assert.equal(e.message, "ChatGPT request failed.");
+    assert.deepEqual(e.usage, { inputTokens: 0, outputTokens: 0 });
+    return true;
+  });
+});

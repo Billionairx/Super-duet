@@ -110,6 +110,60 @@ Set `CLAUDE_MODEL` and `OPENAI_MODEL` in `.env`. Claude runs with Anthropic's au
 fallback switched on, so if Claude declines a request, the API retries it on another
 Claude model.
 
+## Claude as the boss (only an OpenAI key)
+
+Boss mode lets the Claude Code chat lead the work and use ChatGPT as a helper. Claude
+plans, sends pieces to ChatGPT, checks what comes back, and keeps or changes it, and you
+see all of that in the chat. You don't need a Claude API key for this, only an OpenAI one.
+
+### Add your OpenAI key
+
+- **On your computer:** put your key in `OPENAI_API_KEY` in `.env` (see **Set up** above).
+- **In a Claude cloud session:** save the key as a network secret for `api.openai.com` in
+  your Claude environment's settings, then start a new session so it takes effect.
+
+Using OpenAI's API needs prepaid credit on OpenAI's website. This is separate from a
+ChatGPT subscription, which doesn't cover it.
+
+### Use it
+
+In Claude Code, type `/duet` followed by your task, or just ask Claude to team up with
+ChatGPT. For example: `/duet write a short welcome email for new customers`.
+
+Claude starts a job, sends ChatGPT the pieces it chooses, and finishes with the answer and
+the job's total cost.
+
+### Spend cap
+
+The same `SPEND_CAP_USD` setting (default $1.00) limits each job. It's checked before each
+call to ChatGPT starts, so a single call can take the job slightly over the cap. Every call
+counts, even one whose reply was cut off or failed part-way. When the cap is reached, Claude
+stops and asks you. Starting a new job resets the count.
+
+To raise the cap:
+
+- **On your computer:** set `SPEND_CAP_USD=2` (for example) in `.env`.
+- **In a Claude cloud session:** add `SPEND_CAP_USD` as an environment variable in your
+  Claude environment's settings. Or, once you say yes, Claude can run a single command with
+  `SPEND_CAP_USD=2` in front of it.
+
+### Try it without a key
+
+Add `--mock` to any command to use a fake ChatGPT. No key, no cost. Its replies are
+made-up stand-in text, and its spend is pretend and kept separate from your real spend:
+
+```bash
+node bin/ask-chatgpt.js --mock new "Try it out"
+```
+
+```bash
+node bin/ask-chatgpt.js --mock ask "Say hello"
+```
+
+```bash
+node bin/ask-chatgpt.js --mock status
+```
+
 ## Your data
 
 - Keys stay in `.env` on your computer. They're sent only to Anthropic and OpenAI and are

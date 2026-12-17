@@ -47,6 +47,8 @@ pull request. A pull request needs both to pass.
 | `src/providers/` | One file per model connection (`claude.js`, `openai.js`) plus `mock.js` for the stand-ins. |
 | `src/runStore.js` | Saves finished runs as JSON in `runs/`. |
 | `src/cost.js` | Turns token counts into an estimated cost. |
+| `src/boss/` | Boss mode: the `ask-chatgpt` command logic (`cli.js`) and the job spend file (`ledger.js`). |
+| `bin/ask-chatgpt.js` | The `ask-chatgpt` command Claude Code runs in boss mode. |
 | `public/` | The page: plain HTML, CSS and JavaScript, no build step. |
 | `test/` | One test file per source file. |
 

@@ -4,6 +4,10 @@ Give Claude and ChatGPT one task and watch them work on it together. One drafts,
 the other reviews, the first revises, until the reviewer approves or a limit stops them.
 Everything runs on your own computer.
 
+![Duet after a finished run: the task at the top, the approved final answer with a Copy button, and below it Claude's drafts on the left and ChatGPT's reviews on the right, round by round](docs/screenshot.png)
+
+*A finished run in mock mode. The drafts and reviews shown are stand-in text, not real model output.*
+
 ## Set up
 
 You need **Node.js 22 or newer** (https://nodejs.org, the LTS version is fine) and **Git**

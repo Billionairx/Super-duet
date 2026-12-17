@@ -5,12 +5,14 @@ import { publicConfig } from "./config.js";
 import { createProviders } from "./providers/index.js";
 import { runCollaboration, hideKeys } from "./orchestrator.js";
 import { newRunId, saveRun, listRuns, getRun } from "./runStore.js";
+import { createStudio, studioRoutes, studioErrors } from "./studio/routes.js";
 
 const publicDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "public");
 const MAX_TASK_CHARS = 20_000;
 const MAX_NOTE_CHARS = 5_000;
 
-export function createApp({ config, makeProviders = () => createProviders(config) }) {
+// `studio` is { store, runner, appRunner, checkSetup }; built from config when omitted.
+export function createApp({ config, makeProviders = () => createProviders(config), studio = createStudio(config) }) {
   const app = express();
 
   // Only answer requests addressed to this computer, so other websites can't reach
@@ -18,7 +20,7 @@ export function createApp({ config, makeProviders = () => createProviders(config
   app.use((req, res, next) => {
     const host = (req.headers.host || "").replace(/:\d+$/, "").toLowerCase();
     if (host === "127.0.0.1" || host === "localhost" || host === "[::1]") return next();
-    res.status(403).json({ error: "Duet only accepts requests from this computer." });
+    res.status(403).json({ error: "Super-duet only accepts requests from this computer." });
   });
   app.use(express.json({ limit: "1mb" }));
 
@@ -156,6 +158,11 @@ export function createApp({ config, makeProviders = () => createProviders(config
     res.json(saved);
   });
 
-  app.use(express.static(publicDir));
+  app.use("/api/studio", studioRoutes({ config, studio }), studioErrors);
+
+  // Duet's page uses relative asset paths, so it needs the trailing slash.
+  app.use((req, res, next) => (req.path === "/duet" ? res.redirect(301, "/duet/") : next()));
+  app.use("/duet", express.static(path.join(publicDir, "duet")));
+  app.use(express.static(path.join(publicDir, "studio")));
   return app;
 }

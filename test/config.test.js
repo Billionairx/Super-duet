@@ -1,5 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import path from "node:path";
+import os from "node:os";
 import { loadConfig, publicConfig } from "../src/config.js";
 
 test("loadConfig uses the documented defaults", () => {
@@ -42,4 +44,24 @@ test("publicConfig never includes the API keys", () => {
 test("a --mock flag turns on mock mode without environment variables", () => {
   assert.equal(loadConfig({}, ["node", "src/index.js", "--mock"]).mock, true);
   assert.equal(loadConfig({}, ["node", "src/index.js"]).mock, false);
+});
+
+test("loadConfig reads the Studio settings", () => {
+  const d = loadConfig({});
+  assert.ok(d.studioDir.endsWith("Super-duet Projects"));
+  assert.equal(d.studioDir, path.join(os.homedir(), "Super-duet Projects"));
+  assert.equal(d.studioMaxReviews, 3);
+  assert.equal(d.claudeBin, "claude");
+  assert.equal(d.codexBin, "codex");
+  const c = loadConfig({ STUDIO_DIR: "/tmp/studio", CLAUDE_BIN: "/x/claude", CODEX_BIN: "/x/codex" });
+  assert.equal(c.studioDir, "/tmp/studio");
+  assert.equal(c.claudeBin, "/x/claude");
+  assert.equal(c.codexBin, "/x/codex");
+});
+
+test("STUDIO_MAX_REVIEWS is clamped to 1-10", () => {
+  assert.equal(loadConfig({ STUDIO_MAX_REVIEWS: "0" }).studioMaxReviews, 1);
+  assert.equal(loadConfig({ STUDIO_MAX_REVIEWS: "99" }).studioMaxReviews, 10);
+  assert.equal(loadConfig({ STUDIO_MAX_REVIEWS: "5" }).studioMaxReviews, 5);
+  assert.equal(loadConfig({}).studioMaxReviews, 3);
 });

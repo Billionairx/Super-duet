@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Super-duet Studio</title>
+  <link rel="stylesheet" href="studio.css">
+  <script type="module" src="studio.js"></script>
+</head>
+<body>
+  <div class="shell">
+    <aside id="sidebar" class="sidebar">
+      <p class="brand">Super-duet Studio</p>
+      <button id="new-project" class="btn btn-block" type="button">New project</button>
+      <nav class="projects" aria-label="Projects">
+        <ul id="project-list" class="project-list"></ul>
+        <p id="no-projects" class="muted small" hidden>No projects yet.</p>
+      </nav>
+      <a class="duet-link" href="duet/">Duet</a>
+    </aside>
+
+    <main id="main" class="main">
+      <div class="topbar">
+        <button id="toggle-projects" class="btn" type="button" aria-expanded="false" aria-controls="sidebar">Projects</button>
+      </div>
+
+      <section id="view-loading" class="view">
+        <p class="muted">Checking Claude Code and Codex…</p>
+      </section>
+
+      <section id="view-setup" class="view" hidden>
+        <h1>Set up Studio</h1>
+        <p class="lede">Studio works through Claude Code and Codex on this computer, each signed in with your own plan. Run the steps below in a terminal, then check again.</p>
+        <div id="setup-tools" class="setup-tools"></div>
+        <p id="setup-error" class="error" role="alert" hidden></p>
+        <button id="setup-check" class="btn btn-primary" type="button">Check again</button>
+      </section>
+
+      <section id="view-new" class="view" hidden>
+        <h1>New project</h1>
+        <p class="lede">Say what the app should do and who it is for. ChatGPT drafts a plan, Claude builds it, and they review and fix it together.</p>
+        <form id="new-form" class="composer composer-large">
+          <label for="new-prompt" class="visually-hidden">Describe the app you want</label>
+          <textarea id="new-prompt" placeholder="Describe the app you want…" rows="9"></textarea>
+          <div class="composer-foot">
+            <span class="hint" id="new-hint">Ctrl+Enter to build</span>
+            <button class="btn btn-primary" type="submit">Build</button>
+          </div>
+        </form>
+        <p id="new-error" class="error" role="alert" hidden></p>
+      </section>
+
+      <section id="view-project" class="view view-project" hidden>
+        <p id="project-missing" class="error" role="alert" hidden></p>
+        <div id="project-body">
+          <header class="project-head">
+            <div class="project-name">
+              <h1 id="project-title"></h1>
+              <p class="status-line"><span id="project-dot" class="dot" aria-hidden="true"></span><span id="project-status"></span></p>
+            </div>
+            <div class="head-actions">
+              <button id="btn-stop" class="btn" type="button" hidden>Stop</button>
+              <button id="btn-resume" class="btn" type="button" hidden>Resume</button>
+              <button id="btn-retry" class="btn" type="button" hidden>Try again</button>
+              <button id="btn-another" class="btn" type="button" hidden>Another round</button>
+            </div>
+          </header>
+          <p id="head-error" class="error" role="alert" hidden></p>
+
+          <ol id="timeline" class="timeline" aria-label="Timeline"></ol>
+
+          <div id="notice" class="notice" hidden></div>
+
+          <section id="question" class="question" aria-labelledby="question-heading" hidden>
+            <h2 id="question-heading">Claude has a question</h2>
+            <p id="question-text" class="question-text"></p>
+            <form id="answer-form" class="composer">
+              <label for="answer-text" class="visually-hidden">Your answer</label>
+              <textarea id="answer-text" rows="3" placeholder="Your answer"></textarea>
+              <button class="btn btn-primary" type="submit">Answer</button>
+            </form>
+            <p id="answer-error" class="error" role="alert" hidden></p>
+          </section>
+
+          <div class="actions">
+            <button id="btn-open" class="btn" type="button">Open app</button>
+            <button id="btn-files" class="btn" type="button" aria-controls="files" aria-expanded="false">Files</button>
+            <a id="btn-download" class="btn" href="#" download>Download</a>
+          </div>
+          <p id="action-message" class="action-message" role="status" hidden></p>
+        </div>
+
+        <div id="change" class="change">
+          <form id="change-form" class="composer">
+            <label for="change-text" class="visually-hidden">Ask for a change</label>
+            <textarea id="change-text" rows="2" placeholder="Ask for a change…"></textarea>
+            <button class="btn btn-primary" type="submit">Send</button>
+          </form>
+          <p id="change-error" class="error" role="alert" hidden></p>
+        </div>
+      </section>
+    </main>
+
+    <aside id="files" class="files" aria-labelledby="files-heading" hidden>
+      <div class="files-head">
+        <h2 id="files-heading">Files</h2>
+        <button id="files-close" class="btn" type="button">Close</button>
+      </div>
+      <ul id="files-list" class="files-list"></ul>
+      <p id="files-error" class="error files-error" role="alert" hidden></p>
+      <div class="file-view">
+        <p id="file-name" class="file-name" hidden></p>
+        <pre id="file-text" class="file-text"></pre>
+      </div>
+    </aside>
+  </div>
+</body>
+</html>

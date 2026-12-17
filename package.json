@@ -6,7 +6,7 @@
   "license": "MIT",
   "type": "module",
   "engines": {
-    "node": ">=22"
+    "node": ">=22.13"
   },
   "bin": {
     "ask-chatgpt": "bin/ask-chatgpt.js"
@@ -19,6 +19,8 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.22.0",
+    "archiver": "^8.0.0",
+    "cross-spawn": "^8.0.0",
     "dotenv": "^18.0.10",
     "express": "^4.22.3",
     "openai": "^7.77.0"

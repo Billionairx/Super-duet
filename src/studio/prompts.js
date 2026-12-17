@@ -95,21 +95,37 @@ function clip(text, max) {
   return line.length <= max ? line : `${line.slice(0, max - 1)}…`;
 }
 
+// A marker line, allowing the markdown Claude often wraps it in: "**SUMMARY:** x", "`SUMMARY:` x", "> ## SUMMARY: x".
+const markerRe = (word) => new RegExp(`^\\s*[>#*_\`\\s]*${word}:[*_\`]*\\s*(.*)$`, "i");
+const SUMMARY_RE = markerRe("SUMMARY");
+const QUESTION_RE = markerRe("QUESTION FOR YOU");
+
+// Drops closing markdown left from a wrapped marker line ("x**", "x`"), but keeps balanced inline code.
+function trimMarkdown(text) {
+  let out = text.trim();
+  for (;;) {
+    const before = out;
+    out = out.replace(/(\*+|__+)$/, "").trimEnd();
+    if (out.endsWith("`") && (out.match(/`/g) ?? []).length % 2 === 1) out = out.slice(0, -1).trimEnd();
+    if (out === before) return out;
+  }
+}
+
 export function parseSummary(text) {
   const lines = String(text ?? "").split(/\r?\n/);
-  const summaries = lines.map((l) => /^\s*SUMMARY:\s*(.*)$/i.exec(l)?.[1].trim()).filter(Boolean);
+  const summaries = lines.map((l) => trimMarkdown(SUMMARY_RE.exec(l)?.[1] ?? "")).filter(Boolean);
   if (summaries.length) return clip(summaries.at(-1), 120);
   return clip(lines.find((l) => l.trim()) ?? "", 120);
 }
 
 export function parseQuestion(text) {
   const lines = String(text ?? "").split(/\r?\n/);
-  const at = lines.findIndex((l) => /^\s*QUESTION FOR YOU:/i.test(l));
+  const at = lines.findIndex((l) => QUESTION_RE.test(l));
   if (at === -1) return null;
-  const rest = [lines[at].replace(/^\s*QUESTION FOR YOU:/i, "")];
+  const rest = [QUESTION_RE.exec(lines[at])[1]];
   for (const line of lines.slice(at + 1)) {
-    if (/^\s*SUMMARY:/i.test(line)) break;
+    if (SUMMARY_RE.test(line)) break;
     rest.push(line);
   }
-  return rest.join("\n").trim() || null;
+  return trimMarkdown(rest.join("\n")) || null;
 }

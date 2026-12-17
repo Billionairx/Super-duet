@@ -89,3 +89,23 @@ test("parseQuestion finds the owner question, else null", () => {
   assert.equal(parseQuestion("No questions here.\nSUMMARY: Done."), null);
   assert.equal(parseQuestion(""), null);
 });
+
+test("markers wrapped in markdown are still found, and the markdown is trimmed", () => {
+  assert.equal(parseQuestion("a\n**QUESTION FOR YOU:** Stripe or PayPal?"), "Stripe or PayPal?");
+  assert.equal(parseQuestion("`QUESTION FOR YOU:` Stripe or PayPal?"), "Stripe or PayPal?");
+  assert.equal(parseQuestion("**QUESTION FOR YOU: Stripe or PayPal?**"), "Stripe or PayPal?");
+  assert.equal(parseQuestion("`QUESTION FOR YOU: Stripe or PayPal?`"), "Stripe or PayPal?");
+  assert.equal(parseQuestion("> __QUESTION FOR YOU:__ Stripe or PayPal?"), "Stripe or PayPal?");
+  assert.equal(parseQuestion("## QUESTION FOR YOU: Which colour?\n**SUMMARY:** Waiting."), "Which colour?");
+
+  assert.equal(parseSummary("x\n**SUMMARY:** Built it"), "Built it");
+  assert.equal(parseSummary("x\n`SUMMARY:` Built it"), "Built it");
+  assert.equal(parseSummary("x\n**SUMMARY: Built it**"), "Built it");
+  assert.equal(parseSummary("x\n_SUMMARY:_ Built it"), "Built it");
+});
+
+test("balanced inline code at the end of a marker line is kept", () => {
+  assert.equal(parseSummary("SUMMARY: Stored bookings in `data.json`"), "Stored bookings in `data.json`");
+  assert.equal(parseQuestion("QUESTION FOR YOU: Keep `db.json`?"), "Keep `db.json`?");
+  assert.equal(parseSummary("**SUMMARY:** Stored bookings in `data.json`"), "Stored bookings in `data.json`");
+});

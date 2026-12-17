@@ -41,8 +41,12 @@ test("the current folder and relative PATH entries are never searched", (t) => {
   const { dir } = binDir(t, "my-tool");
   const cwd = process.cwd();
   process.chdir(dir);
-  t.after(() => process.chdir(cwd));
-  assert.equal(findExecutable("my-tool", { env: envWith(["", ".", "relative"]) }), "my-tool");
+  // Leave the folder before cleanup deletes it: Windows can't delete the current folder.
+  try {
+    assert.equal(findExecutable("my-tool", { env: envWith(["", ".", "relative"]) }), "my-tool");
+  } finally {
+    process.chdir(cwd);
+  }
 });
 
 test("a path given with folders is made absolute, not searched", (t) => {

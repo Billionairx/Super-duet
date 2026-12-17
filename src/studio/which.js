@@ -34,7 +34,8 @@ export function findExecutable(name, { env = process.env } = {}) {
   }
   for (const dir of dirs) {
     for (const ext of exts) {
-      const file = path.join(dir, name + ext);
+      // Windows names are case-insensitive; PATHEXT is upper case, real files usually lower.
+      const file = path.join(dir, name + ext.toLowerCase());
       if (isExecutable(file)) return file;
     }
   }

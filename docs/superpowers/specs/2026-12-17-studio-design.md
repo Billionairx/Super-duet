@@ -1,6 +1,6 @@
 # Super-duet Studio: design
 
-Date: 2026-12-17. Status: draft for the owner's approval.
+Date: 2026-12-17. Status: draft for the owner's approval. Safety level chosen by the owner: simple safety fence.
 
 ## Intent
 
@@ -112,6 +112,15 @@ timeline is one line, and a line expands to show the detail.
   Write access stays inside that folder:
   - Claude Code uses accept-edits mode plus a short allowlist of commands
     (node/npm/npx/git and the app's own test or start commands).
+  - **Safety level (owner's choice): the simple safety fence.** It is best
+    effort, not airtight:
+    - the command allowlist;
+    - firm instructions to stay inside `app/`;
+    - after each step, Studio checks the project's git state and flags
+      anything unexpected;
+    - every step is committed, so the owner can undo it.
+
+    No WSL or container is used.
   - Codex runs read-only and never writes files. Studio saves its plans and
     reviews itself. For the review, Studio runs the app's own test and start
     commands and gives Codex the results. This also avoids depending on

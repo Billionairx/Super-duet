@@ -1,3 +1,4 @@
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -25,6 +26,10 @@ export function loadConfig(env = process.env, argv = process.argv) {
     mockDelayMs: num(env.MOCK_DELAY_MS, 0),
     port: num(env.PORT, 3000),
     runsDir: env.RUNS_DIR || path.join(projectRoot, "runs"),
+    studioDir: env.STUDIO_DIR || path.join(os.homedir(), "Super-duet Projects"),
+    studioMaxReviews: Math.min(10, Math.max(1, Math.round(num(env.STUDIO_MAX_REVIEWS, 3)))),
+    claudeBin: env.CLAUDE_BIN || "claude",
+    codexBin: env.CODEX_BIN || "codex",
   };
 }
 

@@ -39,14 +39,15 @@ ${section("What the owner asked for", request)}
 `;
 }
 
-export function planDecidePrompt({ request, draft }) {
+export function planDecidePrompt({ request, draft, answer }) {
   return claudePrompt(
     "You and ChatGPT are building an app for the owner. ChatGPT drafted the plan below. Decide on it: keep what is good, change or drop what isn't, and add what is missing. Don't build anything yet and don't write files in this step.",
     [
       section("What the owner asked for", request),
       section("ChatGPT's draft plan", draft),
       "## How to answer\n\nReply with the final plan as a short numbered list. The rules below apply when the app is built.",
-    ]
+    ],
+    answer
   );
 }
 
@@ -66,10 +67,11 @@ export function fixPrompt({ feedback, answer }) {
   );
 }
 
-export function startFixPrompt({ error }) {
+export function startFixPrompt({ error, answer }) {
   return claudePrompt(
     "Studio tried to start the app in the current folder with the start command in `studio.json`, and it failed. Fix it so that command starts the app and it answers on its port.",
-    [section("What went wrong", error)]
+    [section("What went wrong", error)],
+    answer
   );
 }
 

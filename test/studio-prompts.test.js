@@ -46,7 +46,12 @@ test("Claude prompts include their inputs", () => {
 test("an owner's answer is passed on when given, and left out otherwise", () => {
   assert.ok(buildPrompt({ plan: "p", answer: "Use PayPal." }).includes("Use PayPal."));
   assert.ok(fixPrompt({ feedback: "f", answer: "Keep it blue." }).includes("Keep it blue."));
+  // Claude can ask in any of its steps, so every Claude prompt takes the answer.
+  assert.ok(planDecidePrompt({ request: "r", draft: "d", answer: "Cards only." }).includes("Cards only."));
+  assert.ok(startFixPrompt({ error: "e", answer: "Use port 4200." }).includes("Use port 4200."));
   assert.doesNotMatch(buildPrompt({ plan: "p" }), /answered/i);
+  assert.doesNotMatch(planDecidePrompt({ request: "r", draft: "d" }), /answered/i);
+  assert.doesNotMatch(startFixPrompt({ error: "e" }), /answered/i);
 });
 
 test("buildPrompt mentions studio.json and QUESTION FOR YOU:", () => {

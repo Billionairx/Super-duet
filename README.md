@@ -124,6 +124,10 @@ Claude model.
 npm test
 ```
 
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for how to set up, run the tests and send a change.
+
 ## License
 
 MIT. See [LICENSE](LICENSE).

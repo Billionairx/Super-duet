@@ -19,6 +19,18 @@ const USAGE = `Usage:
 const usd = (n) => `$${n.toFixed(2)}`;
 const num = (n) => (Number.isFinite(n) ? n : 0);
 
+function costLine(usage, cost, ledger, cap) {
+  return `ChatGPT · ${usage.inputTokens} in / ${usage.outputTokens} out tokens · ${usd(cost)} this call · ${usd(ledger.spentUsd)} of ${usd(cap)} this job\n`;
+}
+
+// Record what a call cost (even one that failed) and return the cost line to print.
+function charge({ usage: u, prices, ledgerFile, cap }) {
+  const usage = { inputTokens: num(u?.inputTokens), outputTokens: num(u?.outputTokens) };
+  const cost = num(turnCostUsd(usage, prices));
+  const after = recordCall(ledgerFile, cost);
+  return costLine(usage, cost, after, cap);
+}
+
 function parseAsk(args) {
   const opts = { role: "draft", file: "", words: [] };
   for (let i = 0; i < args.length; i++) {
@@ -68,22 +80,24 @@ export async function runCli({ argv, stdinText = "", config, provider, ledgerFil
         );
         return 3;
       }
-      const result = await provider.streamTurn({ system: SYSTEMS[role], user: prompt, onDelta: () => {} });
-      const usage = {
-        inputTokens: num(result?.usage?.inputTokens),
-        outputTokens: num(result?.usage?.outputTokens),
-      };
-      const cost = num(turnCostUsd(usage, config.prices.openai));
-      const after = recordCall(ledgerFile, cost);
+      const charged = { prices: config.prices.openai, ledgerFile, cap };
+      let result;
+      try {
+        result = await provider.streamTurn({ system: SYSTEMS[role], user: prompt, onDelta: () => {} });
+      } catch (e) {
+        // A call that fails part-way can still cost money; count it before reporting the error.
+        if (e?.usage) err(charge({ ...charged, usage: e.usage }));
+        throw e;
+      }
+      const line = charge({ ...charged, usage: result?.usage });
       const text = result?.text ?? "";
       if (!text.trim()) {
+        err(line);
         err("ChatGPT returned no text.\n");
         return 1;
       }
       out(text.endsWith("\n") ? text : `${text}\n`);
-      err(
-        `ChatGPT · ${usage.inputTokens} in / ${usage.outputTokens} out tokens · ${usd(cost)} this call · ${usd(after.spentUsd)} of ${usd(cap)} this job\n`
-      );
+      err(line);
       return 0;
     } catch (e) {
       err(`${hideKeys(e?.message || e)}\n`);

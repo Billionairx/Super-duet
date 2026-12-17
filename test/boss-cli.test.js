@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { runCli } from "../src/boss/cli.js";
-import { recordCall } from "../src/boss/ledger.js";
+import { readLedger, recordCall } from "../src/boss/ledger.js";
 import { createOpenAIProvider } from "../src/providers/openai.js";
 import { loadConfig } from "../src/config.js";
 
@@ -90,6 +90,62 @@ test("empty reply is an error", async () => {
   const t = setup({ streamTurn: async () => ({ text: "", usage: { inputTokens: 10, outputTokens: 0 } }) });
   assert.equal(await t.run(["ask", "hi"]), 1);
   assert.match(t.err(), /ChatGPT returned no text\./);
+});
+
+test("empty reply still records its cost", async () => {
+  const t = setup({ streamTurn: async () => ({ text: "", usage: { inputTokens: 1000, outputTokens: 500 } }) });
+  assert.equal(await t.run(["ask", "hi"]), 1);
+  const l = readLedger(t.ledgerFile);
+  assert.equal(l.calls, 1);
+  assert.ok(Math.abs(l.spentUsd - 0.03) < 1e-9);
+  assert.match(t.err(), /ChatGPT · 1000 in \/ 500 out tokens · \$0\.03 this call · \$0\.03 of \$1\.00 this job/);
+  assert.match(t.err(), /ChatGPT returned no text\./);
+});
+
+function fakeStream(events) {
+  return { responses: { create: async () => (async function* () { yield* events; })() } };
+}
+
+test("a cut-off reply still counts against the cap", async () => {
+  const client = fakeStream([
+    { type: "response.output_text.delta", delta: "partial" },
+    { type: "response.incomplete", response: { usage: { input_tokens: 1000, output_tokens: 500 } } },
+  ]);
+  const t = setup(createOpenAIProvider({ client, model: "m" }));
+  assert.equal(await t.run(["ask", "hi"]), 1);
+  assert.match(t.err(), /cut off/);
+  assert.match(t.err(), /ChatGPT · 1000 in \/ 500 out tokens · \$0\.03 this call · \$0\.03 of \$1\.00 this job/);
+  assert.ok(t.err().indexOf("this job") < t.err().indexOf("cut off"), "cost line comes before the error");
+  const l = readLedger(t.ledgerFile);
+  assert.equal(l.calls, 1);
+  assert.ok(Math.abs(l.spentUsd - 0.03) < 1e-9);
+});
+
+test("a failed call with usage hides keys after the cost line", async () => {
+  const t = setup({
+    streamTurn: async () => {
+      throw Object.assign(new Error("broke sk-abc123XYZ"), { usage: { inputTokens: 1000, outputTokens: 500 } });
+    },
+  });
+  assert.equal(await t.run(["ask", "hi"]), 1);
+  assert.match(t.err(), /\$0\.03 this call/);
+  assert.match(t.err(), /\[key hidden\]/);
+  assert.doesNotMatch(t.err(), /sk-abc123XYZ/);
+  assert.equal(readLedger(t.ledgerFile).calls, 1);
+});
+
+test("an error without usage records nothing", async () => {
+  const t = setup({ streamTurn: async () => { throw new Error("network down"); } });
+  assert.equal(await t.run(["ask", "hi"]), 1);
+  assert.equal(readLedger(t.ledgerFile).calls, 0);
+  assert.doesNotMatch(t.err(), /this call/);
+});
+
+test("spend just under the cap still allows a call", async () => {
+  const t = setup();
+  recordCall(t.ledgerFile, 0.99);
+  assert.equal(await t.run(["ask", "hi"]), 0);
+  assert.equal(t.calls.length, 1);
 });
 
 test("unknown command prints usage and exits 2", async () => {

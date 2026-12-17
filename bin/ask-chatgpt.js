@@ -5,7 +5,7 @@ import OpenAI from "openai";
 import { loadConfig } from "../src/config.js";
 import { createMockProvider } from "../src/providers/mock.js";
 import { createOpenAIProvider } from "../src/providers/openai.js";
-import { runCli } from "../src/boss/cli.js";
+import { runCli, askNeedsStdin } from "../src/boss/cli.js";
 
 const config = loadConfig();
 const args = process.argv.slice(2);
@@ -30,16 +30,15 @@ async function readStdin() {
     return "";
   }
 }
-const askArgs = argv.slice(1).filter((a, i, all) => a !== "--role" && all[i - 1] !== "--role");
-const needsStdin = argv[0] === "ask" && askArgs.length === 0;
-const stdinText = needsStdin ? await readStdin() : "";
+const stdinText = askNeedsStdin(argv) ? await readStdin() : "";
 
 process.exitCode = await runCli({
   argv,
   stdinText,
   config,
   provider,
-  ledgerFile: path.join(config.runsDir, "boss-job.json"),
+  // Mock spend is pretend, so it is kept in its own file, apart from real spend.
+  ledgerFile: path.join(config.runsDir, mock ? "boss-job-mock.json" : "boss-job.json"),
   out: (s) => process.stdout.write(s),
   err: (s) => process.stderr.write(s),
 });

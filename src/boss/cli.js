@@ -41,6 +41,14 @@ function parseAsk(args) {
   return opts;
 }
 
+// True only for an ask with no text words and no --file, i.e. one whose prompt must come from stdin.
+export function askNeedsStdin(argv) {
+  const [command, ...rest] = argv;
+  if (command !== "ask") return false;
+  const { file, words } = parseAsk(rest);
+  return !words.join(" ").trim() && !file;
+}
+
 export async function runCli({ argv, stdinText = "", config, provider, ledgerFile, out, err }) {
   const [command, ...rest] = argv;
   const cap = config.spendCapUsd;

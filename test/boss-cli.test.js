@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { runCli } from "../src/boss/cli.js";
+import { runCli, askNeedsStdin } from "../src/boss/cli.js";
 import { readLedger, recordCall } from "../src/boss/ledger.js";
 import { createOpenAIProvider } from "../src/providers/openai.js";
 import { loadConfig } from "../src/config.js";
@@ -161,4 +161,16 @@ test("new resets spend; status reports it", async () => {
   assert.match(t.out(), /New job started: Essay/);
   assert.equal(await t.run(["status"]), 0);
   assert.match(t.out(), /Job: Essay · 0 calls · \$0\.00 of \$1\.00 spent\./);
+});
+
+test("askNeedsStdin is true only for an ask with no text and no --file", () => {
+  assert.equal(askNeedsStdin(["ask"]), true);
+  assert.equal(askNeedsStdin(["ask", "--role", "review"]), true);
+  assert.equal(askNeedsStdin(["ask", "hi"]), false);
+  assert.equal(askNeedsStdin(["ask", "--role", "review", "hi"]), false);
+  assert.equal(askNeedsStdin(["ask", "--file", "p.txt"]), false);
+  assert.equal(askNeedsStdin(["ask", "--role", "review", "--file", "p.txt"]), false);
+  assert.equal(askNeedsStdin(["status"]), false);
+  assert.equal(askNeedsStdin(["new"]), false);
+  assert.equal(askNeedsStdin([]), false);
 });
